@@ -1,0 +1,34 @@
+# Virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Model weights, shards & calibration data (downloaded / generated locally)
+qwen4_35b_*/
+tmp_shards/
+model_meta/
+calib_data/
+bench_data/
+ref/
+cache/
+
+# Large binary artifacts
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.gguf
+*.phasepkt
+*.phasepkt.sha256
+*.part
+*.zip
+*.tar
+*.gz
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,130 @@
+{
+  "3bit": {
+    "passed": 38,
+    "total": 41,
+    "pass_at_1": 92.6829268292683,
+    "avg_decode_tps": 50.78,
+    "seconds": 532.2,
+    "sample_failures": [
+      {
+        "task_id": "HumanEval/32",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/132",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/148",
+        "err": "SyntaxError: invalid syntax"
+      }
+    ]
+  },
+  "17gb": {
+    "passed": 35,
+    "total": 41,
+    "pass_at_1": 85.36585365853658,
+    "avg_decode_tps": 51.04,
+    "seconds": 567.1,
+    "sample_failures": [
+      {
+        "task_id": "HumanEval/32",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/108",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/116",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/124",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/132",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/148",
+        "err": "SyntaxError: invalid syntax"
+      }
+    ]
+  },
+  "16gb": {
+    "passed": 35,
+    "total": 41,
+    "pass_at_1": 85.36585365853658,
+    "avg_decode_tps": 76.64,
+    "seconds": 372.0,
+    "sample_failures": [
+      {
+        "task_id": "HumanEval/32",
+        "err": "TIMEOUT"
+      },
+      {
+        "task_id": "HumanEval/120",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/124",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/132",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/140",
+        "err": "AssertionError: This prints if this assert fails 4 (good for debugging!)"
+      },
+      {
+        "task_id": "HumanEval/148",
+        "err": "SyntaxError: invalid syntax"
+      }
+    ]
+  },
+  "13gb": {
+    "passed": 32,
+    "total": 41,
+    "pass_at_1": 78.04878048780488,
+    "avg_decode_tps": 73.96,
+    "seconds": 340.1,
+    "sample_failures": [
+      {
+        "task_id": "HumanEval/32",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/68",
+        "err": "SyntaxError: unterminated triple-quoted string literal (detected at line 53)"
+      },
+      {
+        "task_id": "HumanEval/108",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/116",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/120",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/124",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/132",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/140",
+        "err": "AssertionError: This prints if this assert fails 3 (good for debugging!)"
+      }
+    ]
+  }
+}

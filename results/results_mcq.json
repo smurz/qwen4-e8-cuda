@@ -1,0 +1,58 @@
+{
+  "3bit": {
+    "arc_challenge": {
+      "correct": 239,
+      "total": 256,
+      "accuracy": 93.359375,
+      "seconds": 102.1
+    },
+    "mmlu": {
+      "correct": 211,
+      "total": 256,
+      "accuracy": 82.421875,
+      "seconds": 313.9
+    }
+  },
+  "17gb": {
+    "arc_challenge": {
+      "correct": 239,
+      "total": 256,
+      "accuracy": 93.359375,
+      "seconds": 181.7
+    },
+    "mmlu": {
+      "correct": 207,
+      "total": 256,
+      "accuracy": 80.859375,
+      "seconds": 228.2
+    }
+  },
+  "16gb": {
+    "arc_challenge": {
+      "correct": 238,
+      "total": 256,
+      "accuracy": 92.96875,
+      "seconds": 118.2
+    },
+    "mmlu": {
+      "correct": 197,
+      "total": 256,
+      "accuracy": 76.953125,
+      "seconds": 145.7
+    }
+  },
+  "13gb": {
+    "arc_challenge": {
+      "correct": 236,
+      "total": 256,
+      "accuracy": 92.1875,
+      "seconds": 164.7
+    },
+    "mmlu": {
+      "correct": 190,
+      "total": 256,
+      "accuracy": 74.21875,
+      "seconds": 167.4
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "3bit": {
+    "correct": 39,
+    "total": 40,
+    "accuracy": 97.5,
+    "avg_decode_tps": 56.47,
+    "seconds": 406.5
+  },
+  "17gb": {
+    "correct": 39,
+    "total": 40,
+    "accuracy": 97.5,
+    "avg_decode_tps": 58.47,
+    "seconds": 418.7
+  },
+  "16gb": {
+    "correct": 38,
+    "total": 40,
+    "accuracy": 95.0,
+    "avg_decode_tps": 71.91,
+    "seconds": 267.1
+  },
+  "13gb": {
+    "correct": 38,
+    "total": 40,
+    "accuracy": 95.0,
+    "avg_decode_tps": 70.81,
+    "seconds": 287.5
+  }
+}
