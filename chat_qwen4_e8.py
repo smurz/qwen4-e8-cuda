@@ -27,7 +27,7 @@ def main():
     p.add_argument("--quality-mode", choices=["3bit", "hybrid", "17gb", "16gb", "2bit", "13gb"], default="3bit")
     p.add_argument("--lru-experts", type=int, default=0, help="0 = auto-size safely for GPU VRAM")
     p.add_argument("--max-tokens", type=int, default=512)
-    p.add_argument("--max-ctx", type=int, default=32768)
+    p.add_argument("--max-ctx", type=int, default=131072)
     p.add_argument("--draft-steps", type=int, default=2, choices=[1, 2, 3])
     p.add_argument("--think", action="store_true")
     p.add_argument("--low-vram", action="store_true")
@@ -47,6 +47,7 @@ def main():
         prewarm_ngram=not args.no_prewarm,
         backbone_w8=not args.bf16_backbone,
         reserve_mtp=use_mtp,
+        max_ctx=args.max_ctx,
     )
     if use_mtp:
         from qwen4_mtp_phase import Qwen4MTPPhaseDecoder

@@ -17,7 +17,7 @@
   - Persistent 44 KB shared-memory factorized `E8S`/`E8R` MoE kernels with **zero-copy PCIe fallback** and lock-free async `copy_stream` LRU promotion.
   - **Group-128 W8A16 fused backbone** (`QKVZBA`, `QKV`, `SharedExpert`, `HyperConnections`) saving `+2.3 GB` VRAM for extra MoE slab slots.
   - **Native Qwen4 1-layer MTP speculative decoding** captured in 4 static `torch.cuda.CUDAGraph`s (`mtp_graph`, `verify_graph`, `fill_mtp_kv_graphs`, `rollback_graphs`) with exact DeltaNet/Conv1d/PLE rollback and a `1.17 ms` INT4 draft `lm_head`.
-  - **PhaseAttn Biphasic 32K KV cache** (`phase_q2` Keys `2.25 bpe` + analytical Conway–Sloane `phase_e8` Values `1.125 bpe` + exact 512-token BF16 working-memory frontier → **32K context in ~89 MB VRAM**) + zero-re-prefill `.phasepkt` binary context snapshots.
+  - **PhaseAttn Biphasic KV cache (128K default, up to 1M tokens!)** — `phase_q2` Keys `2.25 bpe` + analytical Conway–Sloane `phase_e8` Values `1.125 bpe` + exact 512-token BF16 working-memory frontier across only the 10 FullAttn + 1 MTP layers (`2.57 KB/tok` total, while the 30 GatedDeltaNet layers stay O(1) constant `63 MB`!): **`32K` in `~97 MB`**, **`128K` in `~356 MB`**, **`256K` in `~0.70 GB`**, **`512K` in `~1.38 GB`**, and full native **`1M` context in `~2.76 GB` VRAM** (vs `22.5 GB` BF16!) + zero-re-prefill `.phasepkt` binary context snapshots.
   - **1-launch zero-LUT analytical 1.125-bit $E_8$ + H128 FWHT** CUDA kernel for 160M-row PLE N-gram decoding (`288 B/token` upload).
 
 ---
@@ -73,7 +73,33 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Compress `Qwen/Qwen4-35B-A3B` Locally (Streaming Shard-by-Shard)
+### 2. Download Pre-Compressed Weights from Hugging Face (Recommended)
+
+Ready-to-run weights for all four profiles (+ native MTP block) are hosted at **[`mur3ai/Qwen4-35B-A3B-E8-CUDA`](https://huggingface.co/mur3ai/Qwen4-35B-A3B-E8-CUDA)** — download **only the tier you need**:
+
+```bash
+# 17.87 GB — Best zero-calibration quality (ARC 93.36%, GSM8K 97.5%, 51-59 tok/s)
+hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
+  "moe_tensors/*" "ngram_e8_1bit_*"
+
+# 16.72 GB — Fastest high-quality LDLQ 2-bit mode (72-77 tok/s, HumanEval 85.4%, GSM8K 95.0%)
+hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
+  "moe_ldlq_2bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_scales.bin"
+
+# 13.84 GB — Ultra-compact 8.23x mode (71-74 tok/s, fits 16 GB RAM laptops)
+hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
+  "moe_ldlq_2bit/*" "moe_tensors/mtp_*" "ngram_e8_1bit_*"
+
+# 23.31 GB — Maximum near-lossless 3-bit precision (HumanEval 92.7%, MMLU 82.42%, GSM8K 97.5%)
+hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
+  "moe_tensors/*" "ngram_c1.bin" "ngram_c2.bin" "ngram_scales.bin"
+```
+
+### 2b. Or Compress `Qwen/Qwen4-35B-A3B` Yourself (Streaming Shard-by-Shard)
 
 Streams each shard from Hugging Face, compresses on GPU, and deletes temporary shards automatically (~10 GB temporary disk):
 

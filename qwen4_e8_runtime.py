@@ -952,6 +952,7 @@ def load_qwen4_e8(
     prewarm_ngram: bool = True,
     backbone_w8: bool = True,
     reserve_mtp: bool = True,
+    max_ctx: int = 131072,
 ):
     from transformers.models.qwen4_moe import Qwen4MoeConfig, Qwen4MoeForCausalLM
     from transformers.models.qwen4_moe.modeling_qwen4_moe import (
@@ -980,7 +981,8 @@ def load_qwen4_e8(
     if lru_experts <= 0:
         total_vram_gb = torch.cuda.get_device_properties(device).total_memory / 1e9
         backbone_est_gb = (2.65 if use_w8 else 4.75) if dequant_backbone else 1.75
-        mtp_est_gb = (0.85 if use_moe_c2 else 0.75) if has_mtp else 0.10
+        kv_extra_gb = (max(max_ctx - 32768, 0) * 2632.0) / 1e9 if has_mtp else 0.0
+        mtp_est_gb = ((0.85 if use_moe_c2 else 0.75) + kv_extra_gb) if has_mtp else 0.10
         headroom_gb = 2.65  # Keeps PyTorch reserved <= 10.9 GB on 12 GB Windows WDDM (ZERO spill!)
         avail_gb = max(total_vram_gb - backbone_est_gb - mtp_est_gb - headroom_gb, 0.5)
         bytes_per_exp = 1_310_720 if use_moe_c2 else 896_000
@@ -1132,7 +1134,7 @@ def fast_decode_generate(
     use_cudagraph: bool = True,
     use_mtp: bool = True,
     draft_steps: int = 2,
-    max_seq_len: int = 32768,
+    max_seq_len: int = 131072,
     max_promote_per_tok: int = 12,
 ) -> tuple[list[int], float, float]:
     """
@@ -1276,7 +1278,7 @@ def run_chat_prompts(
     use_mtp: bool = True,
     draft_steps: int = 2,
     backbone_w8: bool = True,
-    max_ctx: int = 32768,
+    max_ctx: int = 131072,
 ):
     model, tokenizer, slab = load_qwen4_e8(
         model_dir,
@@ -1286,6 +1288,7 @@ def run_chat_prompts(
         prewarm_ngram=prewarm_ngram,
         backbone_w8=backbone_w8,
         reserve_mtp=use_mtp,
+        max_ctx=max_ctx,
     )
 
     for idx, prompt in enumerate(prompts, 1):
@@ -1338,7 +1341,7 @@ if __name__ == "__main__":
     p.add_argument("--no-cudagraph", action="store_true")
     p.add_argument("--no-mtp", action="store_true")
     p.add_argument("--draft-steps", type=int, default=2, choices=[1, 2, 3])
-    p.add_argument("--max-ctx", type=int, default=32768)
+    p.add_argument("--max-ctx", type=int, default=131072)
     p.add_argument("--bf16-backbone", action="store_true")
     p.add_argument("--no-prewarm", action="store_true")
     p.add_argument("--prompt", type=str, action="append", default=[])
