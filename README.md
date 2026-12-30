@@ -24,17 +24,28 @@
 
 ## Benchmarks (RTX 4080 Laptop 12 GB, Windows 11, Greedy `temp=0`, Thinking OFF)
 
-All downstream scores were measured locally with [run_benchmarks.py](run_benchmarks.py) (raw outputs in [`results/`](results/)), and perplexity on official held-out `wikitext-2-raw-v1` (`24 × 512 = 12,264` tokens) with [eval_ppl_quality.py](eval_ppl_quality.py).
+All downstream scores were measured locally with [run_benchmarks.py](run_benchmarks.py) (raw outputs in [`results/`](results/)), and perplexity on official held-out `wikitext-2-raw-v1` (12,264 tokens) with [eval_ppl_quality.py](eval_ppl_quality.py). (ARC-Challenge `256`; MMLU `256` / 12 subj.; HumanEval `41`; GSM8K `40`.)
 
-| Profile (`--quality-mode`) | Disk Size | Ratio vs BF16 (`111 GB`) | WikiText-2 PPL | ARC-Challenge (`256`) | MMLU (`256`, 12 subj.) | HumanEval `pass@1` (`41`) | GSM8K (`40`) | Avg Decode (MTP K=2) | Peak VRAM |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| *Qwen4-35B-A3B BF16 (ref)* | *111.0 GB* | *1.00×* | *~9.1–9.3* | *~93–95%* | *~83–85%* | *~90–95%* | *~94–96%* | — | *~120 GB* |
-| **`3bit`** *(data-free)* | **22.95 GB** | **4.84×** | **9.53** | **`93.36%`** | **`82.42%`** | **`92.7%`**\* | **`97.5%`** | `50.8 – 56.5 tok/s` | `10.1 GB` |
-| **`17gb`** *(data-free)* | **17.51 GB** | **6.34×** | **9.99** | **`93.36%`** | **`80.86%`** | **`85.4%`** | **`97.5%`** | `51.0 – 58.5 tok/s` | `10.1 GB` |
-| **`16gb`** *(LDLQ 2-bit)* | **16.36 GB** | **6.78×** | **10.27** | **`92.97%`** | **`76.95%`** | **`85.4%`** | **`95.0%`** | **`71.9 – 76.6 tok/s`** | `10.3 GB` |
-| **`13gb`** *(LDLQ 2-bit)* | **13.48 GB** | **8.23×** | **10.82** | **`92.19%`** | **`74.22%`** | **`78.0%`** | **`95.0%`** | **`70.8 – 74.0 tok/s`** | `10.4 GB` |
+### Quality vs. Original BF16
+
+| Mode | Size | PPL | ARC | MMLU | HumanEval | GSM8K |
+|---|---:|---:|---:|---:|---:|---:|
+| *BF16 (ref)* | *111 GB* | *~9.1–9.3* | *~93–95%* | *~83–85%* | *~90–95%* | *~94–96%* |
+| **`3bit`** | 22.95 GB | **9.53** | **93.4%** | **82.4%** | **92.7%**\* | **97.5%** |
+| **`17gb`** | 17.51 GB | **9.99** | **93.4%** | **80.9%** | **85.4%** | **97.5%** |
+| **`16gb`** | 16.36 GB | **10.27** | **93.0%** | **77.0%** | **85.4%** | **95.0%** |
+| **`13gb`** | 13.48 GB | **10.82** | **92.2%** | **74.2%** | **78.0%** | **95.0%** |
 
 *\*On `3bit`, all 38 completed HumanEval tasks passed with **0 `AssertionError`s**; the 3 failures (`HumanEval/32, 132, 148`) were `SyntaxError`s caused by `max_new_tokens=320` truncating copied long docstrings (affecting all four profiles identically).*
+
+### Footprint & Speed (MTP K=2, PhaseAttn 128K default)
+
+| Mode | Method | Disk (+MTP) | Ratio | Decode Speed | Peak VRAM |
+|---|---|---:|---:|---:|---:|
+| **`3bit`** | Data-free 3b MoE + 3b NG | 23.31 GB | 4.84× | 51–57 tok/s | 10.1 GB |
+| **`17gb`** | Data-free 3b MoE + 1.125b NG | 17.87 GB | 6.34× | 51–59 tok/s | 10.1 GB |
+| **`16gb`** | LDLQ 2b MoE + 2b NG | 16.72 GB | 6.78× | **72–77 tok/s** | 10.3 GB |
+| **`13gb`** | LDLQ 2b MoE + 1.125b NG | 13.84 GB | **8.23×** | **71–74 tok/s** | 10.4 GB |
 
 ### Effect of Block-8 Hessian-LDLQ on 2-Bit MoE (`32.2B` Parameters)
 
