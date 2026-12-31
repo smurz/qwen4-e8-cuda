@@ -29,30 +29,72 @@
   },
   "16gb": {
     "arc_challenge": {
-      "correct": 238,
+      "correct": 228,
       "total": 256,
-      "accuracy": 92.96875,
-      "seconds": 118.2
+      "accuracy": 89.0625,
+      "seconds": 129.7
+    },
+    "mmlu": {
+      "correct": 191,
+      "total": 256,
+      "accuracy": 74.609375,
+      "seconds": 162.6
+    }
+  },
+  "13gb": {
+    "arc_challenge": {
+      "correct": 231,
+      "total": 256,
+      "accuracy": 90.234375,
+      "seconds": 136.9
     },
     "mmlu": {
       "correct": 197,
       "total": 256,
       "accuracy": 76.953125,
-      "seconds": 145.7
+      "seconds": 159.0
     }
   },
-  "13gb": {
+  "19gb_leech": {
     "arc_challenge": {
-      "correct": 236,
+      "correct": 233,
       "total": 256,
-      "accuracy": 92.1875,
-      "seconds": 164.7
+      "accuracy": 91.015625,
+      "seconds": 159.0
     },
     "mmlu": {
-      "correct": 190,
+      "correct": 197,
       "total": 256,
-      "accuracy": 74.21875,
-      "seconds": 167.4
+      "accuracy": 76.953125,
+      "seconds": 183.2
+    }
+  },
+  "16gb_leech": {
+    "arc_challenge": {
+      "correct": 230,
+      "total": 256,
+      "accuracy": 89.84375,
+      "seconds": 124.6
+    },
+    "mmlu": {
+      "correct": 202,
+      "total": 256,
+      "accuracy": 78.90625,
+      "seconds": 150.5
+    }
+  },
+  "13gb_leech": {
+    "arc_challenge": {
+      "correct": 232,
+      "total": 256,
+      "accuracy": 90.625,
+      "seconds": 111.7
+    },
+    "mmlu": {
+      "correct": 191,
+      "total": 256,
+      "accuracy": 74.609375,
+      "seconds": 153.9
     }
   }
 }

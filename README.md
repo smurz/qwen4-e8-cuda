@@ -1,20 +1,34 @@
 # qwen4-e8-cuda
 
-**Run `Qwen/Qwen4-35B-A3B` (`111 GB` BF16 → `13.5 – 23.0 GB`) at `50 – 77 tok/s` on a single 12 GB consumer GPU (Windows & Linux, zero `nvcc` required).**
+**Run `Qwen/Qwen4-35B-A3B` (`111 GB` BF16 → `13.5 – 23.0 GB`) at `51 – 75 tok/s` on a single 12 GB consumer GPU (Windows & Linux, zero `nvcc` required).**
 
-`qwen4-e8-cuda` is a custom **FWHT + 8D $E_8$ lattice quantization codec** and **zero-dependency NVRTC CUDA inference engine** built specifically for the hybrid `Qwen4-35B-A3B` architecture (30 GatedDeltaNet + 10 Full Attention + 256-expert MoE + 160M-row N-gram PLE + native 1-layer MTP speculative head).
+`qwen4-e8-cuda` is a custom **FWHT + 8D $E_8$ & 24D Leech ($\Lambda_{24}$) lattice quantization codec** and **zero-dependency NVRTC CUDA inference engine** built specifically for the hybrid `Qwen4-35B-A3B` architecture (30 GatedDeltaNet + 10 Full Attention + 256-expert MoE + 160M-row N-gram PLE + native 1-layer MTP speculative head).
+
+---
+
+## What's New in v2.0 — 24D Algebraic Leech Lattice ($\Lambda_{24}$) & True-BF16 LDLQ
+
+- **24D Algebraic Odd-Leech MoE Codec (`L24S`, `2.250 bpp`, `9.07 GB`):** Replaces 8D $E_8$ in the 2-bit MoE layers with an exact **48-bit algebraic spherical Leech lattice ($\Lambda_{24}$)** codec (`173` odd multisets $m \le 14$ = `68.72B` shapes $\times$ `4,096` Extended Binary Golay $\mathcal{G}_{24}$ codewords + `6-bit` per-24D radial gain, `3×8`-tiled for Block-8 Hessian-LDLQ) — **only `+13 MB` larger than 2-bit $E_8$ (`9.07 GB` vs `9.06 GB`), yet `-30.1%` lower functional MoE MSE vs v1.0**!
+  - **`19gb_leech` (`18.94 GB`):** **`PPL = 9.73`** (only `+0.21` above `23 GB` 3-bit!), **`87.8%` HumanEval `pass@1`**, **`95.0%` GSM8K**, **`51 – 54 tok/s`** (faster than 3-bit on HumanEval!).
+  - **`16gb_leech` (`16.38 GB`):** **`PPL = 9.83`** — **beats the 3-bit MoE `17gb` tier (`9.99`) while being `1.14 GB` smaller** (`-0.44 PPL` vs v1.0 `16gb`!), **`78.9%` MMLU**, **`85.4%` HumanEval**, **`95.0%` GSM8K**, **`52 – 54 tok/s`**.
+  - **`13gb_leech` (`13.50 GB`, `8.22×` compression):** **`PPL = 10.26`** — **beats v1.0 `16gb` (`10.27`) while saving `2.88 GB`**, **`97.5%` GSM8K** (ties `23 GB` 3-bit!), **`82.9%` HumanEval** (`+4.9%` vs v1.0 `13gb`), **`51 – 53 tok/s`**, fits 16 GB RAM laptops.
+- **5 Fused `sm_89` Algebraic Leech CUDA Kernels** ([leech24_cuda_kernels.py](leech24_cuda_kernels.py)): Exploits $\mathcal{G}_{24}$ linearity (`s_glo[64] ^ s_ghi[64]` = **256-byte** Golay table instead of 16 KB!), fits all combinadic unranking + metadata + FP16 activations into **`14.5 – 18.5 KB` shared memory** (`100%` occupancy, zero register spills, zero divisions, ILP=2 interleaved decoding), with native batched MTP (`B=1..4`) and **`1.6×` faster GPU prefill** (`471 tok/s` vs `294 tok/s` for `E8S`).
+- **True-BF16 Streaming Upgrade for Fast `E8S` Modes (`16gb` & `13gb`):** Re-compressed `moe_ldlq_2bit/` directly from unquantized BF16 (`--source bf16`, eliminating v1.0's 3-bit double-quantization floor) → **`16gb` PPL `10.27 → 10.12`**, **`13gb` PPL `10.82 → 10.60`** (`MMLU 74.2% → 77.0%`, `HumanEval 78.0% → 80.5%`), keeping full **`69 – 75 tok/s`** sustained decode speed!
 
 ---
 
 ## Highlights
 
-- **Four unified, progressive E8 compression tiers** from a single directory (`4.8×` to `8.2×` smaller than `111 GB` BF16):
-  - **`3bit` (`22.95 GB`, zero calibration):** Near-lossless — **`97.5%` GSM8K**, **`92.7%` HumanEval `pass@1`** (`0` assertion failures), **`93.36%` ARC-Challenge**, **`82.42%` MMLU**, **`51 – 57 tok/s`**.
-  - **`17gb` (`17.51 GB`, zero calibration):** Progressive 3-bit MoE + **1.125-bit zero-LUT spherical $E_8$ N-gram** (`40.96 GB → 2.88 GB`, `14.2×`!) — **`0.0%` drop on ARC-Challenge (`93.36%`) and GSM8K (`97.5%`)**, full N-gram RAM prewarm in **2.0s**, **`51 – 59 tok/s`**.
-  - **`16gb` (`16.36 GB`, Block-8 Hessian-LDLQ 2-bit MoE + 2-bit N-gram):** **`71.9 – 76.6 tok/s`** sustained average decode speed (`7,620`-slot GPU MoE slab = `74.4%` of all 10,240 experts resident in 12 GB VRAM!), **`95.0%` GSM8K**, **`92.97%` ARC-Challenge**, **`85.4%` HumanEval `pass@1`**.
-  - **`13gb` (`13.48 GB`, Block-8 Hessian-LDLQ 2-bit MoE + 1.125-bit $E_8$ N-gram):** Ultra-compact **`8.23×`** compression (fits even 16 GB system RAM laptops), loads in **15s**, **`95.0%` GSM8K**, **`92.19%` ARC-Challenge**, **`70.8 – 74.0 tok/s`**.
-- **31 custom runtime-compiled CUDA kernels** (`nvrtc64_120_0.dll` / `libnvrtc.so.12`, **no `nvcc` or Visual Studio required**):
-  - Persistent 44 KB shared-memory factorized `E8S`/`E8R` MoE kernels with **zero-copy PCIe fallback** and lock-free async `copy_stream` LRU promotion.
+- **Seven unified lattice compression tiers** from a single directory (`4.8×` to `8.2×` smaller than `111 GB` BF16):
+  - **`3bit` (`22.95 GB`, zero calibration):** Near-lossless — **`97.5%` GSM8K**, **`92.7%` HumanEval `pass@1`** (`0` assertion failures), **`93.4%` ARC-Challenge**, **`82.4%` MMLU**, **`51 – 57 tok/s`**.
+  - **`19gb_leech` (`18.94 GB`, 24D Leech + 3b NG):** **`PPL = 9.73`**, **`87.8%` HumanEval**, **`95.0%` GSM8K**, **`51 – 54 tok/s`**.
+  - **`17gb` (`17.51 GB`, zero calibration):** Progressive 3-bit MoE + **1.125-bit zero-LUT spherical $E_8$ N-gram** (`40.96 GB → 2.88 GB`, `14.2×`!) — **`93.4%` ARC-Challenge**, **`97.5%` GSM8K**, **`80.9%` MMLU**, **`51 – 59 tok/s`**.
+  - **`16gb_leech` (`16.38 GB`, 24D Leech + 2b NG):** Best quality-per-GB sweet spot — **`PPL = 9.83`**, **`78.9%` MMLU**, **`85.4%` HumanEval**, **`95.0%` GSM8K**, **`52 – 54 tok/s`** (`7,234`-slot GPU MoE slab!).
+  - **`16gb` (`16.36 GB`, BF16 E8S-LDLQ + 2b NG):** Maximum speed — **`70 – 75 tok/s`** (`7,331`-slot GPU MoE slab), **`PPL = 10.12`**, **`95.0%` GSM8K**.
+  - **`13gb_leech` (`13.50 GB`, 24D Leech + 1.125b NG):** Best ultra-compact `8.22×` mode — **`PPL = 10.26`**, **`97.5%` GSM8K**, **`82.9%` HumanEval**, **`51 – 53 tok/s`**, loads in **10.8s**, fits 16 GB RAM!
+  - **`13gb` (`13.48 GB`, BF16 E8S-LDLQ + 1.125b NG):** Fastest ultra-compact `8.23×` mode — **`69 – 73 tok/s`**, **`PPL = 10.60`**, loads in **9.3s**.
+- **37 custom runtime-compiled CUDA kernels** (`nvrtc64_120_0.dll` / `libnvrtc.so.12`, **no `nvcc` or Visual Studio required**):
+  - **8D $E_8$** persistent 44 KB SMEM factorized MoE kernels + **24D Leech ($\Lambda_{24}$)** 14.5 KB SMEM algebraic zero-division MoE kernels, both with **zero-copy PCIe fallback** and lock-free async `copy_stream` LRU promotion.
   - **Group-128 W8A16 fused backbone** (`QKVZBA`, `QKV`, `SharedExpert`, `HyperConnections`) saving `+2.3 GB` VRAM for extra MoE slab slots.
   - **Native Qwen4 1-layer MTP speculative decoding** captured in 4 static `torch.cuda.CUDAGraph`s (`mtp_graph`, `verify_graph`, `fill_mtp_kv_graphs`, `rollback_graphs`) with exact DeltaNet/Conv1d/PLE rollback and a `1.17 ms` INT4 draft `lm_head`.
   - **PhaseAttn Biphasic KV cache (128K default, up to 1M tokens!)** — `phase_q2` Keys `2.25 bpe` + analytical Conway–Sloane `phase_e8` Values `1.125 bpe` + exact 512-token BF16 working-memory frontier across only the 10 FullAttn + 1 MTP layers (`2.57 KB/tok` total, while the 30 GatedDeltaNet layers stay O(1) constant `63 MB`!): **`32K` in `~97 MB`**, **`128K` in `~356 MB`**, **`256K` in `~0.70 GB`**, **`512K` in `~1.38 GB`**, and full native **`1M` context in `~2.76 GB` VRAM** (vs `22.5 GB` BF16!) + zero-re-prefill `.phasepkt` binary context snapshots.
@@ -32,41 +46,56 @@ All downstream scores were measured locally with [run_benchmarks.py](run_benchma
 |---|---:|---:|---:|---:|---:|---:|
 | *BF16 (ref)* | *111 GB* | *~9.1–9.3* | *~93–95%* | *~83–85%* | *~90–95%* | *~94–96%* |
 | **`3bit`** | 22.95 GB | **9.53** | **93.4%** | **82.4%** | **92.7%**\* | **97.5%** |
+| **`19gb_leech`** | 18.94 GB | **9.73** | **91.0%** | **77.0%** | **87.8%** | **95.0%** |
+| **`16gb_leech`** | 16.38 GB | **9.83** | **89.8%** | **78.9%** | **85.4%** | **95.0%** |
 | **`17gb`** | 17.51 GB | **9.99** | **93.4%** | **80.9%** | **85.4%** | **97.5%** |
-| **`16gb`** | 16.36 GB | **10.27** | **93.0%** | **77.0%** | **85.4%** | **95.0%** |
-| **`13gb`** | 13.48 GB | **10.82** | **92.2%** | **74.2%** | **78.0%** | **95.0%** |
+| **`16gb`** | 16.36 GB | **10.12** | **89.1%** | **74.6%** | **82.9%** | **95.0%** |
+| **`13gb_leech`** | 13.50 GB | **10.26** | **90.6%** | **74.6%** | **82.9%** | **97.5%** |
+| **`13gb`** | 13.48 GB | **10.60** | **90.2%** | **77.0%** | **80.5%** | **92.5%** |
 
-*\*On `3bit`, all 38 completed HumanEval tasks passed with **0 `AssertionError`s**; the 3 failures (`HumanEval/32, 132, 148`) were `SyntaxError`s caused by `max_new_tokens=320` truncating copied long docstrings (affecting all four profiles identically).*
+*\*On `3bit`, all 38 completed HumanEval tasks passed with **0 `AssertionError`s**; the 3 failures (`HumanEval/32, 132, 148`) were `SyntaxError`s caused by `max_new_tokens=320` truncating copied long docstrings (affecting all profiles identically — on `19gb_leech`, 36/38 non-truncated tasks passed).*
 
 ### Footprint & Speed (MTP K=2, PhaseAttn 128K default)
 
 | Mode | Method | Disk (+MTP) | Ratio | Decode Speed | Peak VRAM |
 |---|---|---:|---:|---:|---:|
-| **`3bit`** | Data-free 3b MoE + 3b NG | 23.31 GB | 4.84× | 51–57 tok/s | 10.1 GB |
-| **`17gb`** | Data-free 3b MoE + 1.125b NG | 17.87 GB | 6.34× | 51–59 tok/s | 10.1 GB |
-| **`16gb`** | LDLQ 2b MoE + 2b NG | 16.72 GB | 6.78× | **72–77 tok/s** | 10.3 GB |
-| **`13gb`** | LDLQ 2b MoE + 1.125b NG | 13.84 GB | **8.23×** | **71–74 tok/s** | 10.4 GB |
+| **`3bit`** | Data-free 3b $E_8$ MoE + 3b NG | 23.31 GB | 4.84× | 51–57 tok/s | 10.1 GB |
+| **`19gb_leech`** | BF16 **24D Leech `L24S`** + 3b NG | 19.29 GB | 5.86× | **51–54 tok/s** | 10.0 GB |
+| **`17gb`** | Data-free 3b $E_8$ MoE + 1.125b NG | 17.87 GB | 6.34× | 51–59 tok/s | 10.1 GB |
+| **`16gb_leech`** | BF16 **24D Leech `L24S`** + 2b NG | 16.73 GB | 6.78× | **52–54 tok/s** | 10.0 GB |
+| **`16gb`** | BF16 LDLQ 2b $E_8$ MoE + 2b NG | 16.72 GB | 6.78× | **70–75 tok/s** | 10.1 GB |
+| **`13gb_leech`** | BF16 **24D Leech `L24S`** + 1.125b NG | 13.85 GB | **8.22×** | **51–53 tok/s** | 10.0 GB |
+| **`13gb`** | BF16 LDLQ 2b $E_8$ MoE + 1.125b NG | 13.84 GB | **8.23×** | **69–73 tok/s** | 10.1 GB |
 
-### Effect of Block-8 Hessian-LDLQ on 2-Bit MoE (`32.2B` Parameters)
+### 2-Bit MoE Progression (`32.2B` Parameters → `9.06 – 9.07 GB`, `2.25 bpp`)
 
-| 2-Bit MoE Method | 16.36 GB (`+ 2b NG`) WikiText-2 PPL | 13.48 GB (`+ 1.125b NG`) WikiText-2 PPL | Avg Functional Hessian MSE Cut |
-|---|---:|---:|---|
-| Data-free RTN `E8S` 2-bit | `10.7911` | `11.2744` | baseline |
-| **Block-8 Hessian-LDLQ `E8S` 2-bit** | **`10.2728`** (`-0.518`) | **`10.8239`** (`-0.451`) | **`-44.0%`** (`gate_up`), **`-51.5%`** (`down_proj`, up to `-96.4%` on `L22`) |
+| 2-Bit MoE Method | 40-Layer Real BF16 MoE Rel Err | `+ 3b NG` PPL (`18.9 GB`) | `+ 2b NG` PPL (`16.4 GB`) | `+ 1.125b NG` PPL (`13.5 GB`) |
+|---|---:|---:|---:|---:|
+| Data-free RTN `E8S` 2-bit | — | — | `10.7911` | `11.2744` |
+| v1.0 Block-8 LDLQ `E8S` (from 3b $E_8$) | `0.4103` | — | `10.2728` | `10.8239` |
+| v2.0 Block-8 LDLQ `E8S` (from **true BF16**) | `0.3880` (`-10.6%` MSE) | `10.0555` | `10.1245` (`-0.148`) | `10.6005` (`-0.223`) |
+| **v2.0 Block-8 LDLQ 24D Leech `L24S` (from true BF16)** | **`0.3431` (`-30.1%` MSE!)** | **`9.7348`** | **`9.8332` (`-0.440`!)** | **`10.2585` (`-0.565`!)** |
+
+*40-layer functional MoE output error measured on real ARC-Challenge activations directly against original BF16 weights (`3bit` reference = `0.2184`; `L24S` beats both `E8S` variants on 40/40 layers and even beats `3bit` on Layer 11: `0.1428` vs `0.1577`).*
 
 ---
 
 ## Codec Architecture
 
-Every weight tensor is rotated by an exact orthonormal **Fast Walsh-Hadamard Transform (FWHT)** (`fwht(fwht(x)) == x`) and quantized directly onto the 8-dimensional **$E_8$ lattice** with **fixed-width codes (zero entropy coding overhead)**:
+Every weight tensor is rotated by an exact orthonormal **Fast Walsh-Hadamard Transform (FWHT)** (`fwht(fwht(x)) == x`) and quantized directly onto the 8D **$E_8$** or 24D **Leech ($\Lambda_{24}$)** lattice with **fixed-width codes (zero entropy coding overhead)**:
 
 1. **Backbone, Embeddings & `lm_head` (`4.25 bpp`, `1.54 GB`):** Single-stage algebraic Conway–Sloane **$E_8 / 16 E_8$ Voronoi 4-bit** (`int32` packed + `fp16` block-64 scale, **zero LUT**, `rel_err = 0.0853`).
-2. **MoE Experts (`3.25 bpp` / `2.25 bpp`, `13.09 GB` / `9.06 GB`):**
-   - **Stage 1 (`E8S` 2-bit):** Bennett power-companded spherical $E_8$ (`r^0.85`, 4,096 norm-sorted shapes × 16 `[8,4,4]` extended Hamming signs = 65,536 points). Inverse companding is pre-baked into the decode LUT (0 runtime overhead). Achieves `rel_err = 0.2949` (within 0.6% of Bennett's 8D lower bound).
-   - **Stage 2 (`E8R` +1-bit progressive residual):** 256 symmetric $E_8$ points (`240` minimal roots + `16` axis-2 vectors, 2 KB LUT) reaching `rel_err = 0.1644`. Dropping `c2` yields the exact 2-bit model from the same files.
-   - **Block-8 Hessian-LDLQ 2-bit (`moe_ldlq_2bit/`):** Exact block-$8\times 8$ Cholesky LDLQ ($H_d = L_{\text{blk}} D_{\text{blk}} L_{\text{blk}}^\top$) in FWHT coordinates using layer-shared $\tilde{H}_{\text{gu}}$ (`[40, 2048, 2048]`) and per-expert router-weighted $\tilde{H}_{\text{dn}}$ (`[40, 256, 512, 512]`). Emits the exact same `(c1, scales)` binary layout so the existing `70–77 tok/s` CUDA kernels run unchanged.
+2. **MoE Experts (`3.25 bpp` / `2.25 bpp`, `13.09 GB` / `9.06–9.07 GB`):**
+   - **8D $E_8$ Stage 1 (`E8S` 2-bit):** Bennett power-companded spherical $E_8$ (`r^0.85`, 4,096 norm-sorted shapes × 16 `[8,4,4]` extended Hamming signs = 65,536 points). Inverse companding is pre-baked into the decode LUT (`rel_err = 0.2949`).
+   - **8D $E_8$ Stage 2 (`E8R` +1-bit progressive residual):** 256 symmetric $E_8$ points (`240` minimal roots + `16` axis-2 vectors, 2 KB LUT) reaching `rel_err = 0.1644`.
+   - **Block-8 Hessian-LDLQ `E8S` (`moe_ldlq_2bit/`, `9.06 GB`):** Exact block-$8\times 8$ Cholesky LDLQ ($H_d = L_{\text{blk}} D_{\text{blk}} L_{\text{blk}}^\top$) directly from true BF16 weights using layer-shared $\tilde{H}_{\text{gu}}$ (`[40, 2048, 2048]`) and per-expert router-weighted $\tilde{H}_{\text{dn}}$ (`[40, 256, 512, 512]`). Keeps the exact `(c1, scales)` layout for `69–75 tok/s`.
+   - **24D Algebraic Spherical Odd-Leech (`L24S`, `moe_leech24_2bit/`, `9.07 GB`, exact `2.250 bpp`):**
+     - **48-bit shape (`2.000 bpp`):** All `157` odd Leech multisets of shells $m=2..13$ + top `16` of $m=14$ (`173` multisets = `68,719,442,440` shapes, `99.99995%` of $2^{36}$) $\times$ `4,096` Extended Binary Golay $\mathcal{G}_{24}$ codewords (`2^{12}`).
+     - **6-bit per-24D radial gain (`0.250 bpp`):** 16×6-bit packed into 3×`int32` + per-expert `fp16` `[g_lo, g_step]`.
+     - **3×8 tiling + Block-8 Hessian-LDLQ:** Packs `3 output rows × 8 input cols = 24D`, aligning natively with `K ∈ {512, 2048}` and Block-8 LDLQ (`<0.2%` row padding).
+     - **Zero-division, zero-spill GPU decoding:** Precomputed `__umul64hi` / `__umulhi` magic multipliers, 6 nested `uint32` bitmasks (`m1..m6`), 256-byte linear Golay parity split (`s_glo[64] ^ s_ghi[64]`), and one-XOR sign extraction (`neg_mask = cw ^ m1 ^ m2 ^ m3 ^ m4 ^ m5 ^ m6`) fitting in `14.5 – 18.5 KB` SMEM with `0.00e+00` bit-exact roundtrip.
 3. **160M-Row N-gram PLE Table (`40.96 GB → 8.32 GB / 5.76 GB / 2.88 GB`):**
-   - **`1.125 bpp` (`2.880 GB`):** Analytical **256-point unit-sphere $E_8$** (`112` Type-A roots `±1/√2` + `128` Type-B even-parity roots `±1/√8` + `16` 8D orthoplex axes `±1` — all unit norm `1.0`, **zero decode LUT**) + `1× FP16` scale per 128-dim row. Compresses all 160,003,584 rows in **10.3s** (`17.3M rows/s` on RTX 4080).
+   - **`1.125 bpp` (`2.880 GB`):** Analytical **256-point unit-sphere $E_8$** (`112` Type-A roots + `128` Type-B even-parity roots + `16` 8D orthoplex axes — all unit norm `1.0`, **zero decode LUT**) + `1× FP16` scale per 128-dim row. Compresses all 160,003,584 rows in **10.3s**.
 
 ---
 
@@ -86,25 +115,40 @@ pip install -r requirements.txt
 
 ### 2. Download Pre-Compressed Weights from Hugging Face (Recommended)
 
-Ready-to-run weights for all four profiles (+ native MTP block) are hosted at **[`mur3ai/Qwen4-35B-A3B-E8-CUDA`](https://huggingface.co/mur3ai/Qwen4-35B-A3B-E8-CUDA)** — download **only the tier you need**:
+Ready-to-run weights for all seven profiles (+ native MTP block) are hosted at **[`mur3ai/Qwen4-35B-A3B-E8-CUDA`](https://huggingface.co/mur3ai/Qwen4-35B-A3B-E8-CUDA)** — download **only the tier you need**:
 
 ```bash
-# 17.87 GB — Best zero-calibration quality (ARC 93.36%, GSM8K 97.5%, 51-59 tok/s)
+# 16.73 GB — Best 2-bit quality/size sweet spot: 24D Leech L24S + 2b NG (PPL 9.83, MMLU 78.9%, 52-54 tok/s)
 hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
-  "moe_tensors/*" "ngram_e8_1bit_*"
+  "moe_leech24_2bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_scales.bin"
 
-# 16.72 GB — Fastest high-quality LDLQ 2-bit mode (72-77 tok/s, HumanEval 85.4%, GSM8K 95.0%)
+# 13.85 GB — Best ultra-compact 8.22x mode: 24D Leech L24S + 1.125b NG (PPL 10.26, GSM8K 97.5%, fits 16 GB RAM!)
+hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
+  "moe_leech24_2bit/*" "moe_tensors/mtp_*" "ngram_e8_1bit_*"
+
+# 19.29 GB — Highest-quality 2-bit MoE: 24D Leech L24S + 3b NG (PPL 9.73, HumanEval 87.8%, 51-54 tok/s)
+hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
+  "moe_leech24_2bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_c2.bin" "ngram_scales.bin"
+
+# 16.72 GB — Maximum decode speed: BF16 E8S-LDLQ + 2b NG (70-75 tok/s, PPL 10.12, GSM8K 95.0%)
 hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_ldlq_2bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_scales.bin"
 
-# 13.84 GB — Ultra-compact 8.23x mode (71-74 tok/s, fits 16 GB RAM laptops)
+# 13.84 GB — Fastest ultra-compact 8.23x mode: BF16 E8S-LDLQ + 1.125b NG (69-73 tok/s, fits 16 GB RAM!)
 hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_ldlq_2bit/*" "moe_tensors/mtp_*" "ngram_e8_1bit_*"
 
-# 23.31 GB — Maximum near-lossless 3-bit precision (HumanEval 92.7%, MMLU 82.42%, GSM8K 97.5%)
+# 17.87 GB — Best zero-calibration quality: 3-bit E8 MoE + 1.125b NG (ARC 93.4%, GSM8K 97.5%, 51-59 tok/s)
+hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
+  "moe_tensors/*" "ngram_e8_1bit_*"
+
+# 23.31 GB — Maximum near-lossless 3-bit precision (HumanEval 92.7%, MMLU 82.4%, GSM8K 97.5%)
 hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_tensors/*" "ngram_c1.bin" "ngram_c2.bin" "ngram_scales.bin"
@@ -112,54 +156,61 @@ hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
 
 ### 2b. Or Compress `Qwen/Qwen4-35B-A3B` Yourself (Streaming Shard-by-Shard)
 
-Streams each shard from Hugging Face, compresses on GPU, and deletes temporary shards automatically (~10 GB temporary disk):
+Streams directly from Hugging Face and compresses on GPU:
 
 ```bash
 # Step 1: Compress main 40-layer model + 160M N-gram into progressive 3-bit / 2-bit (22.95 GB)
 python compress_qwen4.py --profile e8_3bit
 
-# Step 2: Download & compress native 1-layer MTP speculative block (356 MB -> unlocks 50-77 tok/s!)
+# Step 2: Download & compress native 1-layer MTP speculative block (356 MB -> unlocks 51-75 tok/s!)
 python compress_mtp.py
 
-# Step 3 (10 seconds): Compress 160M N-gram -> 2.88 GB 1.125-bit E8 (unlocks --quality-mode 17gb!)
+# Step 3 (10 seconds): Compress 160M N-gram -> 2.88 GB 1.125-bit E8 (unlocks 17gb / 13gb / 13gb_leech!)
 python compress_ngram_1bit.py --scale-mode fp16_128
 
-# Step 4 (optional, ~25 min total): Collect Hessians & build Block-8 LDLQ 2-bit MoE (unlocks 16gb & 13gb!)
+# Step 4 (optional): Collect Hessians & build BF16-sourced 2-bit E8S and/or 24D Leech L24S MoE!
 python collect_hessian_router.py --n-chunks 96 --seq-len 512 --batch-size 8
-python compress_moe_ldlq_2bit.py --damp-gu 0.015 --damp-dn 0.03
+python compress_moe_ldlq_2bit.py --source bf16 --damp-gu 0.015 --damp-dn 0.03 --resume
+python compress_moe_leech24.py --damp-gu 0.015 --damp-dn 0.03 --n-radii 6 --resume
 ```
 
-### 3. Interactive Chat (MTP Speculative + PhaseAttn 32K + `.phasepkt`)
+### 3. Interactive Chat (MTP Speculative + PhaseAttn 128K + `.phasepkt`)
 
 ```bash
-# 22.95 GB near-lossless 3-bit (51-57 tok/s)
-python chat_qwen4_e8.py --quality-mode 3bit
+# 24D Leech sweet spot (16.38 GB, PPL 9.83, 52-54 tok/s)
+python chat_qwen4_e8.py --quality-mode 16gb_leech
 
-# 17.51 GB zero-calibration sweet spot (51-59 tok/s, 2.88 GB N-gram in RAM in 2s!)
-python chat_qwen4_e8.py --quality-mode 17gb
+# 24D Leech ultra-compact (13.50 GB, PPL 10.26, GSM8K 97.5%, fits 16 GB RAM!)
+python chat_qwen4_e8.py --quality-mode 13gb_leech
 
-# 16.36 GB LDLQ 2-bit speed/quality balance (72-77 tok/s!)
+# 24D Leech max quality (18.94 GB, PPL 9.73, HumanEval 87.8%)
+python chat_qwen4_e8.py --quality-mode 19gb_leech
+
+# Maximum decode speed: BF16 E8S-LDLQ (16.36 GB, 70-75 tok/s) / compact (13.48 GB, 69-73 tok/s)
 python chat_qwen4_e8.py --quality-mode 16gb
-
-# 13.48 GB ultra-compact 8.23x mode (71-74 tok/s, fits 16 GB RAM!)
 python chat_qwen4_e8.py --quality-mode 13gb
+
+# Zero-calibration 3-bit modes (22.95 GB / 17.51 GB)
+python chat_qwen4_e8.py --quality-mode 3bit
+python chat_qwen4_e8.py --quality-mode 17gb
 ```
 
-Inside chat, use `/save session.phasepkt` and `/load session.phasepkt` to save/restore full compressed 32K context (PhaseAttn KV archive + Frontier + 30 DeltaNet states + PLE + MTP) with **zero re-prefill tokens**.
+Inside chat, use `/save session.phasepkt` and `/load session.phasepkt` to save/restore full compressed context (PhaseAttn KV archive + Frontier + 30 DeltaNet states + PLE + MTP) with **zero re-prefill tokens**.
 
 ### 4. Reproducing Benchmarks
 
 ```bash
-# Verify CUDA kernel unit tests
+# Verify 8D E8 and 24D Leech CUDA kernel unit tests
 python test_e8_cuda_kernels.py
+python leech24_codec.py
+python leech24_cuda_kernels.py
 
 # WikiText-2 Perplexity sweep
 python eval_ppl_quality.py --sweep --n-chunks 24 --seq-len 512 --batch-size 8
-python eval_ppl_quality.py --eval-ldlq-suite --n-chunks 24 --seq-len 512 --batch-size 8
 
 # Downstream benchmarks (ARC-Challenge, MMLU, HumanEval pass@1, GSM8K)
-python run_benchmarks.py --suite mcq --modes "3bit,17gb,16gb,13gb"
-python run_benchmarks.py --suite gen --modes "3bit,17gb,16gb,13gb" --n-he 41 --n-gsm 40
+python run_benchmarks.py --suite mcq --modes "3bit,19gb_leech,17gb,16gb_leech,16gb,13gb_leech,13gb"
+python run_benchmarks.py --suite gen --modes "3bit,19gb_leech,17gb,16gb_leech,16gb,13gb_leech,13gb" --n-he 41 --n-gsm 40
 ```
 
 ---
@@ -169,28 +220,31 @@ python run_benchmarks.py --suite gen --modes "3bit,17gb,16gb,13gb" --n-he 41 --n
 | File | Description |
 |---|---|
 | `e8_codec.py` | GPU FWHT + power-companded `E8S` 2-bit + `E8R` +1-bit + zero-LUT algebraic `E8-Voronoi` 4-bit codec |
+| `leech24_codec.py` | Exact 48-bit Algebraic Spherical Odd-Leech (`L24S`) + $\mathcal{G}_{24}$ Golay + 6-bit gain codec (`2.250 bpp`, bit-exact roundtrip) |
 | `nvrtc_loader.py` | Zero-dependency Windows & Linux NVRTC JIT compiler + CUDA Driver API + zero-copy host pointer mapper |
 | `e8_cuda_kernels.py` | 13 core `sm_89` CUDA kernels (44 KB SMEM factorized E8 MoE, DeltaNet, Conv1d, RMSNorm, HyperConnections, Split-K GQA) |
-| `phase_mtp_kernels.py` | 19 unified CUDA kernels (PhaseAttn `phase_q2`/`phase_e8` 32K KV, batched MTP MoE/DeltaNet/rollback, INT4 draft `lm_head`, W8A16 backbone, 1-launch 1.125-bit $E_8$ N-gram decoder) |
-| `qwen4_e8_runtime.py` | Main loader, W8A16 backbone fusion, VRAM-safe auto-slab LRU cache, async `copy_stream` promotion, OS N-gram prewarm |
-| `qwen4_cudagraph.py` | Full 40-layer single-token (`B=1`) static `CUDAGraph` decoder |
-| `qwen4_mtp_phase.py` | 4-graph native Qwen4 MTP speculative decoder + PhaseAttn 32K biphasic KV cache + `.phasepkt` serialization |
+| `leech24_cuda_kernels.py` | 5 fused `sm_89` 24D Leech CUDA kernels (256B linear Golay, 14.5–18.5 KB SMEM, ILP=2, single-token, batched MTP `B=1..4`, prefill matrix decode) |
+| `phase_mtp_kernels.py` | 19 unified CUDA kernels (PhaseAttn `phase_q2`/`phase_e8` 128K–1M KV, batched MTP MoE/DeltaNet/rollback, INT4 draft `lm_head`, W8A16 backbone, 1-launch 1.125-bit $E_8$ N-gram decoder) |
+| `qwen4_e8_runtime.py` | Main loader (both $E_8$ and 24D Leech `L24S`), W8A16 backbone fusion, VRAM-safe auto-slab LRU cache, async `copy_stream` promotion, OS N-gram prewarm |
+| `qwen4_cudagraph.py` | Full 40-layer single-token (`B=1`) static `CUDAGraph` decoder ($E_8$ & `L24S`) |
+| `qwen4_mtp_phase.py` | 4-graph native Qwen4 MTP speculative decoder ($E_8$ & `L24S`) + PhaseAttn 128K–1M biphasic KV cache + `.phasepkt` serialization |
 | `chat_qwen4_e8.py` | Interactive streaming CLI chat with `/save` and `/load` `.phasepkt` support |
 | `compress_qwen4.py` | Streaming shard-by-shard `Qwen4-35B-A3B` compressor (`e8_3bit` / `e8_hybrid` / `e8_2bit`) |
 | `compress_mtp.py` | Parallel HTTP-Range native MTP block compressor (`1.72 GB → 356 MB`) |
 | `compress_ngram_1bit.py` | Fused-CUDA 160M-row N-gram compressor (`8.32 GB → 2.88 GB` in 10.3s) |
 | `collect_hessian_router.py` | FWHT-basis MoE Hessian ($\tilde{H}_{\text{gu}}, \tilde{H}_{\text{dn}}$) & Router-Zipf statistics collector |
-| `compress_moe_ldlq_2bit.py` | Exact Block-8 Hessian-LDLQ `E8S` 2-bit MoE compressor (`32.2B` params → `9.06 GB`) |
+| `compress_moe_ldlq_2bit.py` | Direct BF16 HTTP-Range streaming + Block-8 Hessian-LDLQ `E8S` 2-bit MoE compressor (`32.2B` params → `9.06 GB`) |
+| `compress_moe_leech24.py` | Direct BF16 + Block-8 Hessian-LDLQ 24D Algebraic Leech (`L24S`) MoE compressor (`32.2B` params → `9.07 GB`) |
 | `eval_ppl_quality.py` | Batched WikiText-2 Perplexity & generation quality evaluator |
 | `run_benchmarks.py` | Reproducible ARC-Challenge, MMLU, HumanEval (`pass@1`), and GSM8K harness |
-| `results/` | Raw JSON benchmark outputs for `3bit`, `17gb`, `16gb`, and `13gb` |
+| `results/` | Raw JSON benchmark outputs for all seven profiles |
 
 ---
 
 ## Related Work & Acknowledgments
 
-- **Hadamard + $E_8$ & LDLQ quantization** builds directly on [QuIP#](https://arxiv.org/abs/2402.04396) (Cornell University, ICML 2024).
-- **Concurrent $E_8$ Qwen4 projects:** [Formic V2 Flash](https://huggingface.co/Ulycorp/Formic-V2-Flash) (LUMEN E8 + Block-8 LDLQ + FE8 entropy coding, `24.5 GB`) and [Orinfer E8P Q4A8 HQ](https://huggingface.co/immiq/Qwen4-35B-A3B-Orinfer-E8P-Q4A8-HQ) (`31.3 GB`). Our project explores fixed-width companded `E8S+E8R`, zero-LUT `1.125-bit` spherical $E_8$ N-gram compression (`2.88 GB`), and a self-contained NVRTC Windows/Linux 12 GB VRAM runtime with native MTP + PhaseAttn 32K.
+- **Hadamard + $E_8$ & LDLQ quantization** builds directly on [QuIP#](https://arxiv.org/abs/2402.04396) (Cornell University, ICML 2024) and **24D Leech ($\Lambda_{24}$) lattice quantization** draws on Conway & Sloane's Golay-code construction (*Sphere Packings, Lattices and Groups*).
+- **Concurrent $E_8$ Qwen4 projects:** [Formic V2 Flash](https://huggingface.co/Ulycorp/Formic-V2-Flash) (LUMEN E8 + Block-8 LDLQ + FE8 entropy coding, `24.5 GB`) and [Orinfer E8P Q4A8 HQ](https://huggingface.co/immiq/Qwen4-35B-A3B-Orinfer-E8P-Q4A8-HQ) (`31.3 GB`). Our project explores fixed-width companded `E8S+E8R`, exact 48-bit algebraic 24D Leech (`L24S`) on-the-fly CUDA GEMV, zero-LUT `1.125-bit` spherical $E_8$ N-gram compression (`2.88 GB`), and a self-contained NVRTC Windows/Linux 12 GB VRAM runtime with native MTP + PhaseAttn 128K–1M.
 - **PhaseAttn KV compression & `.phasepkt`** adapts the biphasic `phase_q2` + Conway–Sloane `phase_e8` design from [phase-attn](https://github.com/jacksonjp0311-gif/phase-attn) into native fused CUDA split-K attention kernels.
 
 ## License

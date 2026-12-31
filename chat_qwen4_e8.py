@@ -1,16 +1,18 @@
 """
-Interactive streaming terminal chat for All-E8 Qwen4-35B-A3B:
-  - FWHT + E8 compressed weights (23.0 GB 3-bit / 20.4 GB hybrid / 16.4 GB 2-bit)
+Interactive streaming terminal chat for E8 & 24D Leech (Λ₂₄) Qwen4-35B-A3B:
+  - FWHT + 8D E8 / 24D Leech (L24S) compressed weights (13.5 – 23.0 GB)
   - W8A16 Group-128 INT8 fused backbone + 5,100–7,600 slot GPU MoE slab
-  - Native Qwen4 MTP Speculative Decoding (40–62+ tok/s on 12 GB RTX 4080!)
-  - PhaseAttn Biphasic KV Compression (32K context in ~89 MB VRAM!) + /save & /load .phasepkt (0 re-prefill!)
+  - Native Qwen4 MTP Speculative Decoding (45–77 tok/s on 12 GB RTX 4080!)
+  - PhaseAttn Biphasic KV Compression (128K default in ~356 MB VRAM, up to 1M!) + /save & /load .phasepkt
 
 Examples:
-  python chat_qwen4_e8.py                       # 23.0 GB 3-bit + MTP K=2 + PhaseAttn 32K
-  python chat_qwen4_e8.py --quality-mode hybrid # 20.4 GB hybrid
-  python chat_qwen4_e8.py --quality-mode 2bit   # 16.4 GB extreme 2-bit (50-62+ tok/s)
-  python chat_qwen4_e8.py --draft-steps 3       # MTP K=3 (fastest on code!)
-  python chat_qwen4_e8.py --no-mtp              # B=1 CUDAGraph without MTP
+  python chat_qwen4_e8.py                            # 23.0 GB 3-bit + MTP K=2 + PhaseAttn 128K
+  python chat_qwen4_e8.py --quality-mode 19gb_leech  # 18.9 GB 24D Leech + 3-bit NG (PPL 9.73!)
+  python chat_qwen4_e8.py --quality-mode 16gb_leech  # 16.4 GB 24D Leech + 2-bit NG (PPL 9.83, beats 3b 17gb!)
+  python chat_qwen4_e8.py --quality-mode 16gb        # 16.4 GB BF16 E8S-LDLQ (fastest: 72-77 tok/s!)
+  python chat_qwen4_e8.py --quality-mode 13gb_leech  # 13.5 GB 24D Leech + 1.125-bit NG (PPL 10.26, fits 16 GB RAM!)
+  python chat_qwen4_e8.py --quality-mode 13gb        # 13.5 GB BF16 E8S-LDLQ (fastest compact: 71-74 tok/s!)
+  python chat_qwen4_e8.py --draft-steps 3            # MTP K=3 (fastest on code!)
 """
 import argparse
 from pathlib import Path
@@ -24,7 +26,7 @@ def main():
     repo_dir = Path(__file__).resolve().parent
     p = argparse.ArgumentParser()
     p.add_argument("--model-dir", type=str, default=str(repo_dir / "qwen4_35b_e8_3bit"))
-    p.add_argument("--quality-mode", choices=["3bit", "hybrid", "17gb", "16gb", "2bit", "13gb"], default="3bit")
+    p.add_argument("--quality-mode", choices=["3bit", "19gb_leech", "17gb", "16gb_leech", "16gb", "13gb_leech", "13gb", "hybrid", "2bit"], default="3bit")
     p.add_argument("--lru-experts", type=int, default=0, help="0 = auto-size safely for GPU VRAM")
     p.add_argument("--max-tokens", type=int, default=512)
     p.add_argument("--max-ctx", type=int, default=131072)

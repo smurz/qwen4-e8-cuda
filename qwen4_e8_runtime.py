@@ -612,6 +612,151 @@ class E8MoEExperts(nn.Module):
         return final_hidden_states
 
 
+class L24SGPUSlabLRUCache(GPUSlabLRUCache):
+    """Exact same zero-sync double-buffered GPU VRAM LRU slab, storing 48-bit Algebraic Leech-24D (L24S) experts."""
+
+    def __init__(self, capacity: int, num_layers: int = 40, num_experts: int = 256, device: str | torch.device = "cuda"):
+        self.capacity = max(capacity, 8)
+        self.use_3bit = False
+        self.is_leech24 = True
+        self.num_layers = num_layers
+        self.num_experts = num_experts
+        self.device = torch.device(device)
+        self.key_to_slot: collections.OrderedDict[tuple[int, int], int] = collections.OrderedDict()
+        self.next_free = 0
+        self.hits = 0
+        self.misses = 0
+
+        self.slot_table_cpu = torch.full((num_layers, num_experts), -1, dtype=torch.int32)
+        self.slot_table_gpu = torch.full((num_layers, num_experts), -1, dtype=torch.int32, device=self.device)
+        self.trace_gpu = torch.zeros((num_layers, 8), dtype=torch.int32, device=self.device)
+        self.trace_batched_gpu = torch.full((num_layers, 32), -1, dtype=torch.int32, device=self.device)
+        self.layer_mods: list["L24SMoEExperts | None"] = [None] * num_layers
+
+        # Preallocate flat contiguous L24S GPU VRAM slab (~908 KB/slot -> ~7,500 slots in 12 GB VRAM!)
+        self.gu_lo = torch.empty((self.capacity, 342, 256), dtype=torch.int32, device=self.device)
+        self.gu_hi = torch.empty((self.capacity, 342, 256), dtype=torch.int16, device=self.device)
+        self.gu_g6 = torch.empty((self.capacity, 342, 48), dtype=torch.int32, device=self.device)
+        self.gu_gb = torch.empty((self.capacity, 2), dtype=torch.float16, device=self.device)
+        self.dn_lo = torch.empty((self.capacity, 683, 64), dtype=torch.int32, device=self.device)
+        self.dn_hi = torch.empty((self.capacity, 683, 64), dtype=torch.int16, device=self.device)
+        self.dn_g6 = torch.empty((self.capacity, 683, 12), dtype=torch.int32, device=self.device)
+        self.dn_gb = torch.empty((self.capacity, 2), dtype=torch.float16, device=self.device)
+
+        self.copy_stream = torch.cuda.Stream(device=self.device)
+        self.copy_done_evt = torch.cuda.Event()
+        self.replay_start_evt = torch.cuda.Event()
+        self.pending_promote: list[tuple[int, int, int]] = []
+        self.pending_keys: set[tuple[int, int]] = set()
+        self.in_flight_slots: set[int] = set()
+
+    def _copy_expert_into_slot(self, slot: int, eidx: int, exp_mod: "L24SMoEExperts"):
+        self.gu_lo[slot].copy_(exp_mod.gu_lo[eidx], non_blocking=True)
+        self.gu_hi[slot].copy_(exp_mod.gu_hi[eidx], non_blocking=True)
+        self.gu_g6[slot].copy_(exp_mod.gu_g6[eidx], non_blocking=True)
+        self.gu_gb[slot].copy_(exp_mod.gu_gb[eidx], non_blocking=True)
+        self.dn_lo[slot].copy_(exp_mod.dn_lo[eidx], non_blocking=True)
+        self.dn_hi[slot].copy_(exp_mod.dn_hi[eidx], non_blocking=True)
+        self.dn_g6[slot].copy_(exp_mod.dn_g6[eidx], non_blocking=True)
+        self.dn_gb[slot].copy_(exp_mod.dn_gb[eidx], non_blocking=True)
+
+
+class L24SMoEExperts(nn.Module):
+    """Zero-sync 48-Bit Algebraic Leech-24D (L24S) MoE experts module (2.250 bpp, 9.07 GB total)."""
+
+    def __init__(
+        self,
+        layer_idx: int,
+        gu_dict: dict[str, torch.Tensor],
+        dn_dict: dict[str, torch.Tensor],
+        ctx: E8GPUContext,
+        slab: L24SGPUSlabLRUCache,
+        ker: E8CudaKernels,
+        lker,
+        pin_cpu: bool = True,
+        compute_dtype: torch.dtype = torch.bfloat16,
+    ):
+        super().__init__()
+        self.layer_idx = layer_idx
+        self.num_experts = gu_dict["codes_lo"].shape[0]
+        self.is_leech24 = True
+        self.use_3bit = False
+        self.ctx = ctx
+        self.slab = slab
+        self.ker = ker
+        self.lker = lker
+        self.compute_dtype = compute_dtype
+
+        pin = (lambda t: t.contiguous().pin_memory()) if pin_cpu else (lambda t: t.contiguous())
+        self.gu_lo = pin(gu_dict["codes_lo"])
+        self.gu_hi = pin(gu_dict["codes_hi"])
+        self.gu_g6 = pin(gu_dict["gains_6b"])
+        self.gu_gb = pin(gu_dict["g_bounds"])
+        self.dn_lo = pin(dn_dict["codes_lo"])
+        self.dn_hi = pin(dn_dict["codes_hi"])
+        self.dn_g6 = pin(dn_dict["gains_6b"])
+        self.dn_gb = pin(dn_dict["g_bounds"])
+
+        self.cpu_gu_lo_dptr = CudaModule.get_host_device_ptr(self.gu_lo) if pin_cpu else 0
+        self.cpu_gu_hi_dptr = CudaModule.get_host_device_ptr(self.gu_hi) if pin_cpu else 0
+        self.cpu_gu_g6_dptr = CudaModule.get_host_device_ptr(self.gu_g6) if pin_cpu else 0
+        self.cpu_gu_gb_dptr = CudaModule.get_host_device_ptr(self.gu_gb) if pin_cpu else 0
+        self.cpu_dn_lo_dptr = CudaModule.get_host_device_ptr(self.dn_lo) if pin_cpu else 0
+        self.cpu_dn_hi_dptr = CudaModule.get_host_device_ptr(self.dn_hi) if pin_cpu else 0
+        self.cpu_dn_g6_dptr = CudaModule.get_host_device_ptr(self.dn_g6) if pin_cpu else 0
+        self.cpu_dn_gb_dptr = CudaModule.get_host_device_ptr(self.dn_gb) if pin_cpu else 0
+
+        slab.register_layer(layer_idx, self)
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        top_k_index: torch.Tensor,
+        top_k_weights: torch.Tensor,
+    ) -> torch.Tensor:
+        orig_dtype = hidden_states.dtype
+
+        if hidden_states.shape[0] == 1 and top_k_index.shape[1] == 8:
+            x_rot = self.ker.fwht_bf16(hidden_states.to(self.compute_dtype))
+            out = self.lker.moe_forward_nosync(
+                x_rot, self.ker,
+                self.slab.gu_lo, self.slab.gu_hi, self.slab.gu_g6, self.slab.gu_gb,
+                self.slab.dn_lo, self.slab.dn_hi, self.slab.dn_g6, self.slab.dn_gb,
+                self.cpu_gu_lo_dptr, self.cpu_gu_hi_dptr, self.cpu_gu_g6_dptr, self.cpu_gu_gb_dptr,
+                self.cpu_dn_lo_dptr, self.cpu_dn_hi_dptr, self.cpu_dn_g6_dptr, self.cpu_dn_gb_dptr,
+                top_k_index[0], top_k_weights[0].to(self.compute_dtype),
+                self.slab.slot_table_gpu[self.layer_idx], self.slab.trace_gpu[self.layer_idx],
+            )
+            return out.to(orig_dtype)
+
+        # Prefill / batched eval path (seq_len > 1): fast algebraic CUDA matrix decode -> BF16 F.linear!
+        x_rot_all = self.ker.fwht_bf16(hidden_states.to(self.compute_dtype))
+        final_hidden_states = torch.zeros_like(hidden_states)
+        expert_mask = F.one_hot(top_k_index, num_classes=self.num_experts + 1).permute(2, 1, 0)
+        expert_hit = torch.greater(expert_mask.sum(dim=(-1, -2)), 0).nonzero().view(-1).tolist()
+
+        for eidx in expert_hit:
+            if eidx == self.num_experts:
+                continue
+            top_k_pos, token_idx = torch.where(expert_mask[eidx])
+            slot = self.slab.get_or_load(self.layer_idx, eidx, self)
+
+            w_gu = self.lker.decode_matrix_bf16(
+                self.slab.gu_lo[slot], self.slab.gu_hi[slot], self.slab.gu_g6[slot], self.slab.gu_gb[slot], M=1024
+            )
+            gate, up = F.linear(x_rot_all[token_idx], w_gu).chunk(2, dim=-1)
+            h_rot = self.ker.fwht_bf16(F.silu(gate) * up)
+
+            w_dn = self.lker.decode_matrix_bf16(
+                self.slab.dn_lo[slot], self.slab.dn_hi[slot], self.slab.dn_g6[slot], self.slab.dn_gb[slot], M=2048
+            )
+            out = F.linear(h_rot, w_dn)
+            out = out * top_k_weights[token_idx, top_k_pos, None].to(self.compute_dtype)
+            final_hidden_states.index_add_(0, token_idx, out.to(orig_dtype))
+
+        return final_hidden_states
+
+
 # ---------------------------------------------------------------------------
 # 3. Fused Backbone Fast-Paths (DeltaNet, FullAttn, SharedExpert, HyperConnections)
 # ---------------------------------------------------------------------------
@@ -953,6 +1098,7 @@ def load_qwen4_e8(
     backbone_w8: bool = True,
     reserve_mtp: bool = True,
     max_ctx: int = 131072,
+    moe_subdir: str = "",
 ):
     from transformers.models.qwen4_moe import Qwen4MoeConfig, Qwen4MoeForCausalLM
     from transformers.models.qwen4_moe.modeling_qwen4_moe import (
@@ -970,10 +1116,20 @@ def load_qwen4_e8(
     text_cfg = full_cfg.text_config
     text_cfg._attn_implementation = "sdpa"
 
-    use_moe_c2 = quality_mode in ("auto", "3bit", "hybrid", "17gb") and (manifest["profile_cfg"]["moe"] == "e8_3bit")
-    use_ng_1bit = quality_mode in ("17gb", "13gb", "13gb_rtn") and (model_dir / "ngram_e8_1bit_q.bin").exists()
-    use_ng_c2 = (not use_ng_1bit) and quality_mode in ("auto", "3bit") and (manifest["profile_cfg"]["ngram"] == "e8_3bit")
-    use_ldlq_moe = (quality_mode in ("13gb", "16gb")) and (model_dir / "moe_ldlq_2bit" / "layer_00_gate_up.safetensors").exists()
+    use_leech_moe = quality_mode in ("19gb_leech", "16gb_leech", "13gb_leech") or ("leech" in moe_subdir)
+    use_bf16_ldlq = quality_mode in ("16gb_bf16", "13gb_bf16")
+    use_moe_c2 = (not use_leech_moe) and quality_mode in ("auto", "3bit", "hybrid", "17gb") and (manifest["profile_cfg"]["moe"] == "e8_3bit")
+    use_ng_1bit = quality_mode in ("17gb", "13gb", "13gb_rtn", "13gb_bf16", "13gb_leech") and (model_dir / "ngram_e8_1bit_q.bin").exists()
+    use_ng_c2 = (not use_ng_1bit) and quality_mode in ("auto", "3bit", "19gb_leech") and (manifest["profile_cfg"]["ngram"] == "e8_3bit")
+    if moe_subdir:
+        ldlq_dir_name = moe_subdir
+    elif use_leech_moe:
+        ldlq_dir_name = "moe_leech24_2bit"
+    elif use_bf16_ldlq and (model_dir / "moe_ldlq_2bit_bf16" / "layer_00_gate_up.safetensors").exists():
+        ldlq_dir_name = "moe_ldlq_2bit_bf16"
+    else:
+        ldlq_dir_name = "moe_ldlq_2bit"
+    use_ldlq_moe = (not use_leech_moe) and (quality_mode in ("13gb", "16gb", "13gb_bf16", "16gb_bf16") or bool(moe_subdir)) and (model_dir / ldlq_dir_name / "layer_00_gate_up.safetensors").exists()
     has_mtp = reserve_mtp and (model_dir / "mtp_manifest.json").exists()
     use_w8 = dequant_backbone and backbone_w8
 
@@ -985,7 +1141,7 @@ def load_qwen4_e8(
         mtp_est_gb = ((0.85 if use_moe_c2 else 0.75) + kv_extra_gb) if has_mtp else 0.10
         headroom_gb = 2.65  # Keeps PyTorch reserved <= 10.9 GB on 12 GB Windows WDDM (ZERO spill!)
         avail_gb = max(total_vram_gb - backbone_est_gb - mtp_est_gb - headroom_gb, 0.5)
-        bytes_per_exp = 1_310_720 if use_moe_c2 else 896_000
+        bytes_per_exp = 1_310_720 if use_moe_c2 else (908_000 if use_leech_moe else 896_000)
         lru_experts = min(int(avail_gb * 1e9 // bytes_per_exp), 10240)
 
     print(
@@ -1069,39 +1225,51 @@ def load_qwen4_e8(
 
     model._model_dir = model_dir
     model._backbone_w8 = use_w8
-    slab = GPUSlabLRUCache(capacity=lru_experts, use_3bit=use_moe_c2, device=device)
 
-    if use_ldlq_moe:
-        print("  [MoE] Loading Hessian-LDLQ 2-bit MoE experts from moe_ldlq_2bit/!", flush=True)
-    for L in range(text_cfg.num_hidden_layers):
-        gu_key = f"model.layers.{L}.mlp.experts.gate_up_proj"
-        dn_key = f"model.layers.{L}.mlp.experts.down_proj"
+    if use_leech_moe:
+        from leech24_cuda_kernels import L24SCudaKernels
+        lker = L24SCudaKernels.get()
+        slab = L24SGPUSlabLRUCache(capacity=lru_experts, device=device)
+        print(f"  [MoE] Loading 24D Algebraic Leech (L24S 2.25 bpp) MoE experts from {ldlq_dir_name}/!", flush=True)
+        for L in range(text_cfg.num_hidden_layers):
+            gu_dict = load_file(str(model_dir / ldlq_dir_name / f"layer_{L:02d}_gate_up.safetensors"))
+            dn_dict = load_file(str(model_dir / ldlq_dir_name / f"layer_{L:02d}_down.safetensors"))
+            model.model.layers[L].mlp.experts = L24SMoEExperts(
+                layer_idx=L, gu_dict=gu_dict, dn_dict=dn_dict, ctx=ctx, slab=slab, ker=ker, lker=lker, pin_cpu=pin_moe_cpu,
+            )
+    else:
+        slab = GPUSlabLRUCache(capacity=lru_experts, use_3bit=use_moe_c2, device=device)
         if use_ldlq_moe:
-            gu_dict = load_file(str(model_dir / "moe_ldlq_2bit" / f"layer_{L:02d}_gate_up.safetensors"))
-            dn_dict = load_file(str(model_dir / "moe_ldlq_2bit" / f"layer_{L:02d}_down.safetensors"))
-        else:
-            gu_dict = load_file(str(model_dir / t_meta[gu_key]["file"]))
-            dn_dict = load_file(str(model_dir / t_meta[dn_key]["file"]))
-        gu_m = dict(t_meta[gu_key])
-        dn_m = dict(t_meta[dn_key])
-        if not use_moe_c2:
-            gu_dict.pop("c2", None)
-            dn_dict.pop("c2", None)
-            gu_m["mode"] = "e8_2bit"
-            dn_m["mode"] = "e8_2bit"
-            gu_m["gamma"] = 0.0
-            dn_m["gamma"] = 0.0
-        model.model.layers[L].mlp.experts = E8MoEExperts(
-            layer_idx=L,
-            gu_dict=gu_dict,
-            dn_dict=dn_dict,
-            gu_meta=gu_m,
-            dn_meta=dn_m,
-            ctx=ctx,
-            slab=slab,
-            ker=ker,
-            pin_cpu=pin_moe_cpu,
-        )
+            print(f"  [MoE] Loading Hessian-LDLQ 2-bit MoE experts from {ldlq_dir_name}/!", flush=True)
+        for L in range(text_cfg.num_hidden_layers):
+            gu_key = f"model.layers.{L}.mlp.experts.gate_up_proj"
+            dn_key = f"model.layers.{L}.mlp.experts.down_proj"
+            if use_ldlq_moe:
+                gu_dict = load_file(str(model_dir / ldlq_dir_name / f"layer_{L:02d}_gate_up.safetensors"))
+                dn_dict = load_file(str(model_dir / ldlq_dir_name / f"layer_{L:02d}_down.safetensors"))
+            else:
+                gu_dict = load_file(str(model_dir / t_meta[gu_key]["file"]))
+                dn_dict = load_file(str(model_dir / t_meta[dn_key]["file"]))
+            gu_m = dict(t_meta[gu_key])
+            dn_m = dict(t_meta[dn_key])
+            if not use_moe_c2:
+                gu_dict.pop("c2", None)
+                dn_dict.pop("c2", None)
+                gu_m["mode"] = "e8_2bit"
+                dn_m["mode"] = "e8_2bit"
+                gu_m["gamma"] = 0.0
+                dn_m["gamma"] = 0.0
+            model.model.layers[L].mlp.experts = E8MoEExperts(
+                layer_idx=L,
+                gu_dict=gu_dict,
+                dn_dict=dn_dict,
+                gu_meta=gu_m,
+                dn_meta=dn_m,
+                ctx=ctx,
+                slab=slab,
+                ker=ker,
+                pin_cpu=pin_moe_cpu,
+            )
 
     if prewarm_ngram:
         ng_mod.prewarm_os_cache()

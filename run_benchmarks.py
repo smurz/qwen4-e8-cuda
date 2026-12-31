@@ -440,6 +440,7 @@ def main():
         groups = [
             ("3bit", [("3bit", "e8_3bit"), ("17gb", "e8_1bit")]),
             ("16gb", [("16gb", "e8_2bit"), ("13gb", "e8_1bit")]),
+            ("16gb_leech", [("19gb_leech", "e8_3bit"), ("16gb_leech", "e8_2bit"), ("13gb_leech", "e8_1bit")]),
         ]
         for base_mode, sub_modes in groups:
             active_subs = [(m, ngm) for m, ngm in sub_modes if m in modes]
@@ -464,7 +465,7 @@ def main():
             if m in results:
                 a = results[m]["arc_challenge"]
                 mm = results[m]["mmlu"]
-                print(f"  {m:<8s} | ARC-Challenge: {a['accuracy']:5.2f}% ({a['correct']}/{a['total']}) | MMLU: {mm['accuracy']:5.2f}% ({mm['correct']}/{mm['total']})", flush=True)
+                print(f"  {m:<12s} | ARC-Challenge: {a['accuracy']:5.2f}% ({a['correct']}/{a['total']}) | MMLU: {mm['accuracy']:5.2f}% ({mm['correct']}/{mm['total']})", flush=True)
         return
 
     if args.suite == "gen":
@@ -497,7 +498,7 @@ def main():
             hr = he_res.get(m, {})
             gr = gsm_res.get(m, {})
             print(
-                f"  {m:<6s} | HumanEval pass@1: {hr.get('pass_at_1',0):5.1f}% ({hr.get('passed',0)}/{hr.get('total',0)}, {hr.get('avg_decode_tps',0):.1f} tok/s) | "
+                f"  {m:<12s} | HumanEval pass@1: {hr.get('pass_at_1',0):5.1f}% ({hr.get('passed',0)}/{hr.get('total',0)}, {hr.get('avg_decode_tps',0):.1f} tok/s) | "
                 f"GSM8K: {gr.get('accuracy',0):5.1f}% ({gr.get('correct',0)}/{gr.get('total',0)}, {gr.get('avg_decode_tps',0):.1f} tok/s)",
                 flush=True,
             )

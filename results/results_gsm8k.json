@@ -17,14 +17,35 @@
     "correct": 38,
     "total": 40,
     "accuracy": 95.0,
-    "avg_decode_tps": 71.91,
-    "seconds": 267.1
+    "avg_decode_tps": 70.01,
+    "seconds": 237.0
   },
   "13gb": {
+    "correct": 37,
+    "total": 40,
+    "accuracy": 92.5,
+    "avg_decode_tps": 69.13,
+    "seconds": 246.6
+  },
+  "19gb_leech": {
     "correct": 38,
     "total": 40,
     "accuracy": 95.0,
-    "avg_decode_tps": 70.81,
-    "seconds": 287.5
+    "avg_decode_tps": 50.93,
+    "seconds": 232.5
+  },
+  "16gb_leech": {
+    "correct": 38,
+    "total": 40,
+    "accuracy": 95.0,
+    "avg_decode_tps": 51.71,
+    "seconds": 214.7
+  },
+  "13gb_leech": {
+    "correct": 39,
+    "total": 40,
+    "accuracy": 97.5,
+    "avg_decode_tps": 51.34,
+    "seconds": 211.7
   }
 }

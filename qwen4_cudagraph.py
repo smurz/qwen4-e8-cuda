@@ -264,16 +264,27 @@ class Qwen4CUDAGraphDecoder:
 
             exp = mlp.experts
             x_rot = ker.fwht_bf16(h_flat)
-            exp_out = ker.moe_forward_nosync(
-                x_rot, exp.ctx.cb256_f16,
-                self.slab.gu_c1, self.slab.gu_sc, self.slab.gu_c2,
-                self.slab.dn_c1, self.slab.dn_sc, self.slab.dn_c2,
-                exp.cpu_gu_c1_dptr, exp.cpu_gu_sc_dptr, exp.cpu_gu_c2_dptr,
-                exp.cpu_dn_c1_dptr, exp.cpu_dn_sc_dptr, exp.cpu_dn_c2_dptr,
-                top_idx[0], top_w[0],
-                self.slab.slot_table_gpu[L], self.slab.trace_gpu[L],
-                exp.gu_gamma, exp.dn_gamma, use_3bit=exp.use_3bit,
-            )
+            if getattr(exp, "is_leech24", False):
+                exp_out = exp.lker.moe_forward_nosync(
+                    x_rot, ker,
+                    self.slab.gu_lo, self.slab.gu_hi, self.slab.gu_g6, self.slab.gu_gb,
+                    self.slab.dn_lo, self.slab.dn_hi, self.slab.dn_g6, self.slab.dn_gb,
+                    exp.cpu_gu_lo_dptr, exp.cpu_gu_hi_dptr, exp.cpu_gu_g6_dptr, exp.cpu_gu_gb_dptr,
+                    exp.cpu_dn_lo_dptr, exp.cpu_dn_hi_dptr, exp.cpu_dn_g6_dptr, exp.cpu_dn_gb_dptr,
+                    top_idx[0], top_w[0],
+                    self.slab.slot_table_gpu[L], self.slab.trace_gpu[L],
+                )
+            else:
+                exp_out = ker.moe_forward_nosync(
+                    x_rot, exp.ctx.cb256_f16,
+                    self.slab.gu_c1, self.slab.gu_sc, self.slab.gu_c2,
+                    self.slab.dn_c1, self.slab.dn_sc, self.slab.dn_c2,
+                    exp.cpu_gu_c1_dptr, exp.cpu_gu_sc_dptr, exp.cpu_gu_c2_dptr,
+                    exp.cpu_dn_c1_dptr, exp.cpu_dn_sc_dptr, exp.cpu_dn_c2_dptr,
+                    top_idx[0], top_w[0],
+                    self.slab.slot_table_gpu[L], self.slab.trace_gpu[L],
+                    exp.gu_gamma, exp.dn_gamma, use_3bit=exp.use_3bit,
+                )
             mlp_out = (exp_out + se_gate * se_out).view(1, 1, 2048)
             hidden = ker.hc_inject(hidden, mlp_out, inj_m)
 

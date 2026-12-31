@@ -555,16 +555,27 @@ class Qwen4MTPPhaseDecoder:
 
             exp = mlp.experts
             x_rot = ek.fwht_bf16(h_flat)
-            exp_out = pk.moe_forward_batched_nosync(
-                x_rot, exp.ctx.cb256_f16,
-                self.slab.gu_c1, self.slab.gu_sc, self.slab.gu_c2,
-                self.slab.dn_c1, self.slab.dn_sc, self.slab.dn_c2,
-                exp.cpu_gu_c1_dptr, exp.cpu_gu_sc_dptr, exp.cpu_gu_c2_dptr,
-                exp.cpu_dn_c1_dptr, exp.cpu_dn_sc_dptr, exp.cpu_dn_c2_dptr,
-                top_idx, top_w,
-                self.slab.slot_table_gpu[L], self.slab.trace_batched_gpu[L],
-                exp.gu_gamma, exp.dn_gamma, use_3bit=exp.use_3bit, B=B,
-            )
+            if getattr(exp, "is_leech24", False):
+                exp_out = exp.lker.moe_forward_batched_nosync(
+                    x_rot, pk,
+                    self.slab.gu_lo, self.slab.gu_hi, self.slab.gu_g6, self.slab.gu_gb,
+                    self.slab.dn_lo, self.slab.dn_hi, self.slab.dn_g6, self.slab.dn_gb,
+                    exp.cpu_gu_lo_dptr, exp.cpu_gu_hi_dptr, exp.cpu_gu_g6_dptr, exp.cpu_gu_gb_dptr,
+                    exp.cpu_dn_lo_dptr, exp.cpu_dn_hi_dptr, exp.cpu_dn_g6_dptr, exp.cpu_dn_gb_dptr,
+                    top_idx, top_w,
+                    self.slab.slot_table_gpu[L], self.slab.trace_batched_gpu[L], B=B,
+                )
+            else:
+                exp_out = pk.moe_forward_batched_nosync(
+                    x_rot, exp.ctx.cb256_f16,
+                    self.slab.gu_c1, self.slab.gu_sc, self.slab.gu_c2,
+                    self.slab.dn_c1, self.slab.dn_sc, self.slab.dn_c2,
+                    exp.cpu_gu_c1_dptr, exp.cpu_gu_sc_dptr, exp.cpu_gu_c2_dptr,
+                    exp.cpu_dn_c1_dptr, exp.cpu_dn_sc_dptr, exp.cpu_dn_c2_dptr,
+                    top_idx, top_w,
+                    self.slab.slot_table_gpu[L], self.slab.trace_batched_gpu[L],
+                    exp.gu_gamma, exp.dn_gamma, use_3bit=exp.use_3bit, B=B,
+                )
             mlp_out = (exp_out + se_gate * se_out).view(1, B, 2048)
             hidden = pk.hc_inject_batched(hidden, mlp_out, inj_m, B)
 
@@ -725,7 +736,7 @@ class Qwen4MTPPhaseDecoder:
                 self.mtp_kv.v_arch_q, self.mtp_kv.v_arch_d,
                 src_offset=0, dst_offset=0, n_tokens=arch_n,
             )
-            self.mtp_arch_len = arch_n
+        self.mtp_arch_len = arch_n
         self.mtp_kv.k_front[:, :, :keep_front, :].copy_(k_all[:, :, arch_n:n_mtp, :])
         self.mtp_kv.v_front[:, :, :keep_front, :].copy_(v_all[:, :, arch_n:n_mtp, :])
         self.mtp_front_len = keep_front
