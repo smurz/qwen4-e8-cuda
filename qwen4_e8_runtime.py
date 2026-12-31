@@ -1137,7 +1137,7 @@ def load_qwen4_e8(
     if lru_experts <= 0:
         total_vram_gb = torch.cuda.get_device_properties(device).total_memory / 1e9
         backbone_est_gb = (2.65 if use_w8 else 4.75) if dequant_backbone else 1.75
-        kv_extra_gb = (max(max_ctx - 32768, 0) * 2632.0) / 1e9 if has_mtp else 0.0
+        kv_extra_gb = (max(max_ctx - 32768, 0) * 2772.0) / 1e9 if has_mtp else 0.0
         mtp_est_gb = ((0.85 if use_moe_c2 else 0.75) + kv_extra_gb) if has_mtp else 0.10
         headroom_gb = 2.65  # Keeps PyTorch reserved <= 10.9 GB on 12 GB Windows WDDM (ZERO spill!)
         avail_gb = max(total_vram_gb - backbone_est_gb - mtp_est_gb - headroom_gb, 0.5)
@@ -1304,10 +1304,11 @@ def fast_decode_generate(
     draft_steps: int = 2,
     max_seq_len: int = 131072,
     max_promote_per_tok: int = 12,
+    kv_mode: str = "leech24",
 ) -> tuple[list[int], float, float]:
     """
     Ultra-fast cached decode loop:
-      1. Native Qwen4 MTP Speculative + PhaseAttn 32K Biphasic KV CUDAGraph (40-62+ tok/s) when mtp_manifest.json exists.
+      1. Native Qwen4 MTP Speculative + PhaseAttn-Leech24 (128K-1M Biphasic KV) CUDAGraph when mtp_manifest.json exists.
       2. Full 40-layer B=1 CUDAGraph (30-45 tok/s) when --no-mtp and seq_len <= 2048.
       3. Seamless eager zero-sync fallback for --low-vram or --no-cudagraph.
     Returns (generated_token_ids, prefill_sec, decode_sec).
@@ -1320,8 +1321,8 @@ def fast_decode_generate(
     if use_cudagraph and has_mtp and has_fused_bb and input_ids.is_cuda and input_ids.shape[0] == 1 and (input_ids.shape[1] + max_new_tokens < max_seq_len):
         from qwen4_mtp_phase import Qwen4MTPPhaseDecoder
         dec = getattr(model, "_mtp_decoder", None)
-        if dec is None or dec.K != draft_steps or dec.max_ctx < max_seq_len:
-            dec = Qwen4MTPPhaseDecoder(model, model_dir, draft_steps=draft_steps, max_ctx=max_seq_len)
+        if dec is None or dec.K != draft_steps or dec.max_ctx < max_seq_len or dec.kv_mode != kv_mode:
+            dec = Qwen4MTPPhaseDecoder(model, model_dir, draft_steps=draft_steps, max_ctx=max_seq_len, kv_mode=kv_mode)
             model._mtp_decoder = dec
         gen_ids, t_pre, t_dec, stats = dec.generate(
             input_ids,

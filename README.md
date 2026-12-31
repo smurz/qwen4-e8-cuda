@@ -14,6 +14,9 @@
   - **`13gb_leech` (`13.50 GB`, `8.22×` compression):** **`PPL = 10.26`** — **beats v1.0 `16gb` (`10.27`) while saving `2.88 GB`**, **`97.5%` GSM8K** (ties `23 GB` 3-bit!), **`82.9%` HumanEval** (`+4.9%` vs v1.0 `13gb`), **`51 – 53 tok/s`**, fits 16 GB RAM laptops.
 - **5 Fused `sm_89` Algebraic Leech CUDA Kernels** ([leech24_cuda_kernels.py](leech24_cuda_kernels.py)): Exploits $\mathcal{G}_{24}$ linearity (`s_glo[64] ^ s_ghi[64]` = **256-byte** Golay table instead of 16 KB!), fits all combinadic unranking + metadata + FP16 activations into **`14.5 – 18.5 KB` shared memory** (`100%` occupancy, zero register spills, zero divisions, ILP=2 interleaved decoding), with native batched MTP (`B=1..4`) and **`1.6×` faster GPU prefill** (`471 tok/s` vs `294 tok/s` for `E8S`).
 - **True-BF16 Streaming Upgrade for Fast `E8S` Modes (`16gb` & `13gb`):** Re-compressed `moe_ldlq_2bit/` directly from unquantized BF16 (`--source bf16`, eliminating v1.0's 3-bit double-quantization floor) → **`16gb` PPL `10.27 → 10.12`**, **`13gb` PPL `10.82 → 10.60`** (`MMLU 74.2% → 77.0%`, `HumanEval 78.0% → 80.5%`), keeping full **`69 – 75 tok/s`** sustained decode speed!
+- **PhaseAttn-Leech24 KV Cache (`--kv-mode leech24`, default!)** ([phase_leech24_kernels.py](phase_leech24_kernels.py)): Upgrades the biphasic long-context KV archive from 1D `phase_q2` + 8D `phase_e8` (`108 B/head`) to **full H256 FWHT + 24D Algebraic Leech `L24-Mix24`** (`13.96M` unit-sphere $\Lambda_{24}$ points: odd `m=2,3` $\cup$ even dodecads/octads/pairs + 4-bit per-chunk radial gains, `114 B/head` = `2.51 KB/tok` across 11 FullAttn+MTP layers → **`128K` in `~370 MB` VRAM**, **`1M` in `~2.89 GB`**):
+  - **Quality (real 4K Qwen4 archive across all 10 FullAttn layers):** **`-31.1%` Key MSE**, **`-33.9%` attention logit MSE**, **`-28.4%` softmax KL**, **`-25.3%` biphasic output MSE**; passes **8.3K Needle-in-a-Haystack** deep inside the compressed archive!
+  - **Speed (v3 templated zero-spill GQA-8×B kernel, `24×` decode reuse):** **`2.01×` faster attention at 32K** (`+32%` full-model `tok/s`: `21.6 → 28.6 tok/s`) and **`2.22×` faster attention at 128K** (`+66%` full-model `tok/s`: `9.4 → 15.6 tok/s`), with zero overhead on short context (`--kv-mode e8` preserved for legacy `.phasepkt` v1 compatibility).
 
 ---
 
@@ -27,11 +30,11 @@
   - **`16gb` (`16.36 GB`, BF16 E8S-LDLQ + 2b NG):** Maximum speed — **`70 – 75 tok/s`** (`7,331`-slot GPU MoE slab), **`PPL = 10.12`**, **`95.0%` GSM8K**.
   - **`13gb_leech` (`13.50 GB`, 24D Leech + 1.125b NG):** Best ultra-compact `8.22×` mode — **`PPL = 10.26`**, **`97.5%` GSM8K**, **`82.9%` HumanEval**, **`51 – 53 tok/s`**, loads in **10.8s**, fits 16 GB RAM!
   - **`13gb` (`13.48 GB`, BF16 E8S-LDLQ + 1.125b NG):** Fastest ultra-compact `8.23×` mode — **`69 – 73 tok/s`**, **`PPL = 10.60`**, loads in **9.3s**.
-- **37 custom runtime-compiled CUDA kernels** (`nvrtc64_120_0.dll` / `libnvrtc.so.12`, **no `nvcc` or Visual Studio required**):
+- **43 custom runtime-compiled CUDA kernels** (`nvrtc64_120_0.dll` / `libnvrtc.so.12`, **no `nvcc` or Visual Studio required**):
   - **8D $E_8$** persistent 44 KB SMEM factorized MoE kernels + **24D Leech ($\Lambda_{24}$)** 14.5 KB SMEM algebraic zero-division MoE kernels, both with **zero-copy PCIe fallback** and lock-free async `copy_stream` LRU promotion.
   - **Group-128 W8A16 fused backbone** (`QKVZBA`, `QKV`, `SharedExpert`, `HyperConnections`) saving `+2.3 GB` VRAM for extra MoE slab slots.
   - **Native Qwen4 1-layer MTP speculative decoding** captured in 4 static `torch.cuda.CUDAGraph`s (`mtp_graph`, `verify_graph`, `fill_mtp_kv_graphs`, `rollback_graphs`) with exact DeltaNet/Conv1d/PLE rollback and a `1.17 ms` INT4 draft `lm_head`.
-  - **PhaseAttn Biphasic KV cache (128K default, up to 1M tokens!)** — `phase_q2` Keys `2.25 bpe` + analytical Conway–Sloane `phase_e8` Values `1.125 bpe` + exact 512-token BF16 working-memory frontier across only the 10 FullAttn + 1 MTP layers (`2.57 KB/tok` total, while the 30 GatedDeltaNet layers stay O(1) constant `63 MB`!): **`32K` in `~97 MB`**, **`128K` in `~356 MB`**, **`256K` in `~0.70 GB`**, **`512K` in `~1.38 GB`**, and full native **`1M` context in `~2.76 GB` VRAM** (vs `22.5 GB` BF16!) + zero-re-prefill `.phasepkt` binary context snapshots.
+  - **PhaseAttn-Leech24 Biphasic KV cache (128K default, up to 1M tokens!)** — H256 FWHT + 2-stage 24D Leech `L24-Mix24` Keys (`2.31 bpe`) + 1-stage `L24-Mix24` Values (`1.25 bpe`) + exact 512-token BF16 working-memory frontier across only the 10 FullAttn + 1 MTP layers (`2.70 KB/tok` total incl. metadata, while the 30 GatedDeltaNet layers stay O(1) constant `63 MB`!): **`32K` in `~101 MB`**, **`128K` in `~370 MB`**, **`256K` in `~0.73 GB`**, **`512K` in `~1.45 GB`**, and full native **`1M` context in `~2.89 GB` VRAM** (vs `22.5 GB` BF16!) + zero-re-prefill `.phasepkt` v2 binary context snapshots. **`2.22×` faster attention & `-25.3%` MSE vs v1.0 `phase_e8` at 128K!**
   - **1-launch zero-LUT analytical 1.125-bit $E_8$ + H128 FWHT** CUDA kernel for 160M-row PLE N-gram decoding (`288 B/token` upload).
 
 ---
@@ -223,8 +226,9 @@ python run_benchmarks.py --suite gen --modes "3bit,19gb_leech,17gb,16gb_leech,16
 | `leech24_codec.py` | Exact 48-bit Algebraic Spherical Odd-Leech (`L24S`) + $\mathcal{G}_{24}$ Golay + 6-bit gain codec (`2.250 bpp`, bit-exact roundtrip) |
 | `nvrtc_loader.py` | Zero-dependency Windows & Linux NVRTC JIT compiler + CUDA Driver API + zero-copy host pointer mapper |
 | `e8_cuda_kernels.py` | 13 core `sm_89` CUDA kernels (44 KB SMEM factorized E8 MoE, DeltaNet, Conv1d, RMSNorm, HyperConnections, Split-K GQA) |
-| `leech24_cuda_kernels.py` | 5 fused `sm_89` 24D Leech CUDA kernels (256B linear Golay, 14.5–18.5 KB SMEM, ILP=2, single-token, batched MTP `B=1..4`, prefill matrix decode) |
-| `phase_mtp_kernels.py` | 19 unified CUDA kernels (PhaseAttn `phase_q2`/`phase_e8` 128K–1M KV, batched MTP MoE/DeltaNet/rollback, INT4 draft `lm_head`, W8A16 backbone, 1-launch 1.125-bit $E_8$ N-gram decoder) |
+| `leech24_cuda_kernels.py` | 5 fused `sm_89` 24D Leech MoE CUDA kernels (256B linear Golay, 14.5–18.5 KB SMEM, ILP=2, single-token, batched MTP `B=1..4`, prefill matrix decode) |
+| `phase_leech24_kernels.py` | 6 fused `sm_89` **PhaseAttn-Leech24** KV-cache CUDA kernels (H256 + `L24-Mix24` online packer + templated zero-spill GQA-8×B 24×-reuse Split-K attention, `2.22×` faster & `-25.3%` MSE at 128K) |
+| `phase_mtp_kernels.py` | 19 unified CUDA kernels (legacy PhaseAttn `phase_q2`/`phase_e8` KV, batched MTP MoE/DeltaNet/rollback, INT4 draft `lm_head`, W8A16 backbone, 1-launch 1.125-bit $E_8$ N-gram decoder) |
 | `qwen4_e8_runtime.py` | Main loader (both $E_8$ and 24D Leech `L24S`), W8A16 backbone fusion, VRAM-safe auto-slab LRU cache, async `copy_stream` promotion, OS N-gram prewarm |
 | `qwen4_cudagraph.py` | Full 40-layer single-token (`B=1`) static `CUDAGraph` decoder ($E_8$ & `L24S`) |
 | `qwen4_mtp_phase.py` | 4-graph native Qwen4 MTP speculative decoder ($E_8$ & `L24S`) + PhaseAttn 128K–1M biphasic KV cache + `.phasepkt` serialization |

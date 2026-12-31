@@ -114,22 +114,30 @@ class Qwen4MTPWeights:
 
 
 class PhaseKVCacheLayer:
-    """Biphasic PhaseAttn KV cache for 1 FullAttn layer: phase_q2 K + phase_e8 V Archive + exact BF16 Frontier."""
+    """Biphasic PhaseAttn KV cache for 1 FullAttn layer: 24D Leech (L24-Mix24, 228 B/tok) or E8 (216 B/tok) Archive + exact BF16 Frontier."""
 
-    def __init__(self, max_arch: int, front_cap: int, device: torch.device):
+    def __init__(self, max_arch: int, front_cap: int, device: torch.device, kv_mode: str = "leech24"):
         self.max_arch = max_arch
         self.front_cap = front_cap
-        # Archive: 72 B/tok/head (K) + 36 B/tok/head (V) = 216 B/tok -> 32K = 7.08 MB/layer!
-        self.k_arch_q = torch.zeros((1, 2, max_arch, 64), dtype=torch.uint8, device=device)
-        self.k_arch_d = torch.zeros((1, 2, max_arch, 4), dtype=torch.float16, device=device)
-        self.v_arch_q = torch.zeros((1, 2, max_arch, 32), dtype=torch.uint8, device=device)
-        self.v_arch_d = torch.zeros((1, 2, max_arch, 2), dtype=torch.float16, device=device)
+        self.kv_mode = kv_mode
+        if kv_mode == "leech24":
+            # 24D Leech Archive: 74 B/tok/head (2-stage L24-Mix24 K) + 40 B/tok/head (1-stage L24-Mix24 V) = 228 B/tok/layer!
+            self.k_arch_q = torch.zeros((1, 2, max_arch, 64), dtype=torch.uint8, device=device)
+            self.k_arch_d = torch.zeros((1, 2, max_arch, 5), dtype=torch.uint16, device=device)
+            self.v_arch_q = torch.zeros((1, 2, max_arch, 32), dtype=torch.uint8, device=device)
+            self.v_arch_d = torch.zeros((1, 2, max_arch, 4), dtype=torch.uint16, device=device)
+        else:
+            # Legacy E8 Archive: 72 B/tok/head (phase_q2 K) + 36 B/tok/head (phase_e8 V) = 216 B/tok/layer
+            self.k_arch_q = torch.zeros((1, 2, max_arch, 64), dtype=torch.uint8, device=device)
+            self.k_arch_d = torch.zeros((1, 2, max_arch, 4), dtype=torch.float16, device=device)
+            self.v_arch_q = torch.zeros((1, 2, max_arch, 32), dtype=torch.uint8, device=device)
+            self.v_arch_d = torch.zeros((1, 2, max_arch, 2), dtype=torch.float16, device=device)
         # Exact BF16 Working-Memory Frontier: 512 tokens = 1.05 MB/layer!
         self.k_front = torch.zeros((1, 2, front_cap, 256), dtype=torch.bfloat16, device=device)
         self.v_front = torch.zeros((1, 2, front_cap, 256), dtype=torch.bfloat16, device=device)
 
-    def flush_oldest_to_archive(self, pk: PhaseMtpKernels, arch_len: int, front_len: int, flush_n: int):
-        pk.phase_kv_pack(
+    def flush_oldest_to_archive(self, kv_ker, arch_len: int, front_len: int, flush_n: int):
+        kv_ker.phase_kv_pack(
             self.k_front, self.v_front,
             self.k_arch_q, self.k_arch_d,
             self.v_arch_q, self.v_arch_d,
@@ -153,10 +161,12 @@ class Qwen4MTPPhaseDecoder:
         draft_steps: int = 2,
         max_ctx: int = 32768,
         frontier_cap: int = 512,
-        k_gain: float = 1.06,
+        k_gain: float | None = None,
         use_int4_draft_lm: bool = True,
+        kv_mode: str = "leech24",
     ):
         assert 1 <= draft_steps <= 3, "draft_steps must be 1, 2, or 3 (B <= 4)"
+        assert kv_mode in ("leech24", "e8"), f"Unsupported kv_mode: {kv_mode}"
         self.model = model
         self.cfg = model.config
         self.device = torch.device("cuda")
@@ -165,11 +175,17 @@ class Qwen4MTPPhaseDecoder:
         self.max_ctx = max_ctx
         self.front_cap = frontier_cap
         self.max_arch = max(max_ctx - frontier_cap + 512, 1024)
-        self.k_gain = k_gain
+        self.kv_mode = kv_mode
+        self.k_gain = (1.04 if kv_mode == "leech24" else 1.06) if k_gain is None else float(k_gain)
         self.use_int4_draft_lm = use_int4_draft_lm
 
         self.ek = E8CudaKernels.get()
         self.pk = PhaseMtpKernels.get()
+        if self.kv_mode == "leech24":
+            from phase_leech24_kernels import PhaseLeech24Kernels
+            self.kv_ker = PhaseLeech24Kernels.get()
+        else:
+            self.kv_ker = self.pk
         self.slab = model.model.layers[0].mlp.experts.slab
         self.ctx = model.model.layers[0].mlp.experts.ctx
 
@@ -208,7 +224,7 @@ class Qwen4MTPPhaseDecoder:
         self.mtp_pos_i64 = torch.zeros((self.K,), dtype=torch.long, device=self.device)
         self.mtp_arch_len_gpu = torch.zeros((1,), dtype=torch.int32, device=self.device)
         self.mtp_front_base_steps = [torch.zeros((1,), dtype=torch.int32, device=self.device) for _ in range(self.K)]
-        self.mtp_kv = PhaseKVCacheLayer(self.max_arch, self.front_cap, self.device)
+        self.mtp_kv = PhaseKVCacheLayer(self.max_arch, self.front_cap, self.device, kv_mode=self.kv_mode)
         self.mtp_draft_toks_out = torch.zeros((self.K,), dtype=torch.long, device=self.device)
 
         # Static inputs/outputs for Main Verify Graph (B = K + 1 tokens in ONE graph!)
@@ -280,7 +296,7 @@ class Qwen4MTPPhaseDecoder:
                 self.dn_a_save[L] = torch.zeros((1, self.B, 32), dtype=torch.bfloat16, device=self.device)
                 self.dn_b_save[L] = torch.zeros((1, self.B, 32), dtype=torch.bfloat16, device=self.device)
             else:
-                self.main_kv[L] = PhaseKVCacheLayer(self.max_arch, self.front_cap, self.device)
+                self.main_kv[L] = PhaseKVCacheLayer(self.max_arch, self.front_cap, self.device, kv_mode=self.kv_mode)
 
         # Runtime position trackers (Python ints)
         self.cur_pos: int = 0
@@ -394,7 +410,7 @@ class Qwen4MTPPhaseDecoder:
 
             fb_j = self.mtp_front_base_steps[j]
             pk.kv_scatter_frontier_batched(k, v, self.mtp_kv.k_front, self.mtp_kv.v_front, fb_j, B=1)
-            ao = pk.gqa_decode_biphasic_gated(
+            ao = self.kv_ker.gqa_decode_biphasic_gated(
                 q,
                 self.mtp_kv.k_arch_q, self.mtp_kv.k_arch_d,
                 self.mtp_kv.v_arch_q, self.mtp_kv.v_arch_d,
@@ -521,7 +537,7 @@ class Qwen4MTPPhaseDecoder:
 
                 kv_l = self.main_kv[L]
                 pk.kv_scatter_frontier_batched(k, v, kv_l.k_front, kv_l.v_front, self.main_front_base_gpu, B)
-                attn_out = pk.gqa_decode_biphasic_gated(
+                attn_out = self.kv_ker.gqa_decode_biphasic_gated(
                     q,
                     kv_l.k_arch_q, kv_l.k_arch_d,
                     kv_l.v_arch_q, kv_l.v_arch_d,
@@ -681,7 +697,7 @@ class Qwen4MTPPhaseDecoder:
         torch.cuda.synchronize()
         print(
             f"[MTP+PhaseCUDAGraph] Captured K={self.K} MTP + B={self.B} verify + fill_kv + rollback graphs "
-            f"(PhaseAttn max_ctx={self.max_ctx}) in {time.perf_counter()-t0:.2f}s!",
+            f"(PhaseAttn-{self.kv_mode} max_ctx={self.max_ctx}) in {time.perf_counter()-t0:.2f}s!",
             flush=True,
         )
 
@@ -730,7 +746,7 @@ class Qwen4MTPPhaseDecoder:
         keep_front = min(n_mtp, self.front_cap // 2)
         arch_n = n_mtp - keep_front
         if arch_n > 0:
-            self.pk.phase_kv_pack(
+            self.kv_ker.phase_kv_pack(
                 k_all, v_all,
                 self.mtp_kv.k_arch_q, self.mtp_kv.k_arch_d,
                 self.mtp_kv.v_arch_q, self.mtp_kv.v_arch_d,
@@ -774,7 +790,7 @@ class Qwen4MTPPhaseDecoder:
                 k_src = cache.key_cache[L][:, :, :seq_len, :].to(torch.bfloat16).contiguous()
                 v_src = cache.value_cache[L][:, :, :seq_len, :].to(torch.bfloat16).contiguous()
             if arch_n > 0:
-                self.pk.phase_kv_pack(
+                self.kv_ker.phase_kv_pack(
                     k_src, v_src,
                     kv_l.k_arch_q, kv_l.k_arch_d,
                     kv_l.v_arch_q, kv_l.v_arch_d,
@@ -825,11 +841,11 @@ class Qwen4MTPPhaseDecoder:
         flush_n = self.front_cap // 2
         if self.main_front_len + self.B >= self.front_cap:
             for kv_l in self.main_kv.values():
-                kv_l.flush_oldest_to_archive(self.pk, self.main_arch_len, self.main_front_len, flush_n)
+                kv_l.flush_oldest_to_archive(self.kv_ker, self.main_arch_len, self.main_front_len, flush_n)
             self.main_arch_len += flush_n
             self.main_front_len -= flush_n
         if self.mtp_front_len + self.K + 2 >= self.front_cap:
-            self.mtp_kv.flush_oldest_to_archive(self.pk, self.mtp_arch_len, self.mtp_front_len, flush_n)
+            self.mtp_kv.flush_oldest_to_archive(self.kv_ker, self.mtp_arch_len, self.mtp_front_len, flush_n)
             self.mtp_arch_len += flush_n
             self.mtp_front_len -= flush_n
 
@@ -837,7 +853,8 @@ class Qwen4MTPPhaseDecoder:
         """Save compressed PhaseAttn KV archive + Frontier + 30 DeltaNet states + PLE + MTP into .phasepkt!"""
         path = Path(path)
         payload = {
-            "format": "qwen4_e8_phasepkt_v1",
+            "format": "qwen4_leech24_phasepkt_v2" if self.kv_mode == "leech24" else "qwen4_e8_phasepkt_v1",
+            "kv_mode": self.kv_mode,
             "cur_pos": self.cur_pos,
             "last_tok": self.last_tok,
             "ng_hist_cpu": list(self.ng_hist_cpu),
@@ -886,6 +903,12 @@ class Qwen4MTPPhaseDecoder:
         if sha_p.exists() and sha_p.read_text(encoding="utf-8").strip() != sha:
             raise ValueError(f".phasepkt SHA-256 mismatch for {path}")
         payload = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+        pkt_kv_mode = payload.get("kv_mode", "e8")
+        if pkt_kv_mode != self.kv_mode:
+            raise ValueError(
+                f".phasepkt kv_mode mismatch: file is '{pkt_kv_mode}' but decoder is '{self.kv_mode}'. "
+                f"Restart with --kv-mode {pkt_kv_mode}."
+            )
         self.cur_pos = int(payload["cur_pos"])
         self.last_tok = int(payload["last_tok"])
         self.ng_hist_cpu = list(payload["ng_hist_cpu"])

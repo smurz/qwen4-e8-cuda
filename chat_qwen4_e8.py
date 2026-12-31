@@ -30,6 +30,7 @@ def main():
     p.add_argument("--lru-experts", type=int, default=0, help="0 = auto-size safely for GPU VRAM")
     p.add_argument("--max-tokens", type=int, default=512)
     p.add_argument("--max-ctx", type=int, default=131072)
+    p.add_argument("--kv-mode", choices=["leech24", "e8"], default="leech24", help="PhaseAttn archive codec: leech24 (default, -25% MSE, 2.2x faster at 128K) or e8 (legacy)")
     p.add_argument("--draft-steps", type=int, default=2, choices=[1, 2, 3])
     p.add_argument("--think", action="store_true")
     p.add_argument("--low-vram", action="store_true")
@@ -53,7 +54,9 @@ def main():
     )
     if use_mtp:
         from qwen4_mtp_phase import Qwen4MTPPhaseDecoder
-        model._mtp_decoder = Qwen4MTPPhaseDecoder(model, args.model_dir, draft_steps=args.draft_steps, max_ctx=args.max_ctx)
+        model._mtp_decoder = Qwen4MTPPhaseDecoder(
+            model, args.model_dir, draft_steps=args.draft_steps, max_ctx=args.max_ctx, kv_mode=args.kv_mode
+        )
         model._mtp_decoder.ensure_captured()
     elif not args.low_vram and not args.no_cudagraph:
         from qwen4_cudagraph import Qwen4CUDAGraphDecoder
@@ -122,6 +125,7 @@ def main():
             use_mtp=use_mtp,
             draft_steps=args.draft_steps,
             max_seq_len=args.max_ctx,
+            kv_mode=args.kv_mode,
         )
         ans = tokenizer.decode(gen_ids, skip_special_tokens=True)
         history.append({"role": "assistant", "content": ans})
