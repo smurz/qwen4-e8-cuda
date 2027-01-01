@@ -571,7 +571,17 @@ class Qwen4MTPPhaseDecoder:
 
             exp = mlp.experts
             x_rot = ek.fwht_bf16(h_flat)
-            if getattr(exp, "is_leech24", False):
+            if getattr(exp, "is_leech24_1p5", False):
+                exp_out = exp.aker.moe_forward_batched_nosync(
+                    x_rot, pk,
+                    self.slab.gu_lo, self.slab.gu_hi6, self.slab.gu_rsc, self.slab.gu_gl,
+                    self.slab.dn_lo, self.slab.dn_hi6, self.slab.dn_rsc, self.slab.dn_gl,
+                    exp.cpu_gu_lo_dptr, exp.cpu_gu_hi6_dptr, exp.cpu_gu_rsc_dptr, exp.cpu_gu_gl_dptr,
+                    exp.cpu_dn_lo_dptr, exp.cpu_dn_hi6_dptr, exp.cpu_dn_rsc_dptr, exp.cpu_dn_gl_dptr,
+                    top_idx, top_w,
+                    self.slab.slot_table_gpu[L], self.slab.trace_batched_gpu[L], B=B,
+                )
+            elif getattr(exp, "is_leech24", False):
                 exp_out = exp.lker.moe_forward_batched_nosync(
                     x_rot, pk,
                     self.slab.gu_lo, self.slab.gu_hi, self.slab.gu_g6, self.slab.gu_gb,

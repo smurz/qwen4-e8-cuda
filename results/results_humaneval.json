@@ -229,5 +229,79 @@
         "err": "SyntaxError: invalid syntax"
       }
     ]
+  },
+  "14gb_leech": {
+    "passed": 33,
+    "total": 41,
+    "pass_at_1": 80.48780487804878,
+    "avg_decode_tps": 72.58,
+    "seconds": 282.1,
+    "sample_failures": [
+      {
+        "task_id": "HumanEval/32",
+        "err": "NameError: name 'poly' is not defined"
+      },
+      {
+        "task_id": "HumanEval/64",
+        "err": "AssertionError: Test 2"
+      },
+      {
+        "task_id": "HumanEval/72",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/76",
+        "err": "AssertionError: This prints if this assert fails 2 (also good for debugging!)"
+      },
+      {
+        "task_id": "HumanEval/80",
+        "err": "AssertionError: iopaxioi"
+      },
+      {
+        "task_id": "HumanEval/108",
+        "err": "ValueError: invalid literal for int() with base 10: '-'"
+      },
+      {
+        "task_id": "HumanEval/120",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/132",
+        "err": "AssertionError: This prints if this assert fails 1 (good for debugging!)"
+      }
+    ]
+  },
+  "11gb_leech": {
+    "passed": 35,
+    "total": 41,
+    "pass_at_1": 85.36585365853658,
+    "avg_decode_tps": 72.1,
+    "seconds": 278.8,
+    "sample_failures": [
+      {
+        "task_id": "HumanEval/32",
+        "err": "SyntaxError: invalid syntax"
+      },
+      {
+        "task_id": "HumanEval/64",
+        "err": "AssertionError: Test 2"
+      },
+      {
+        "task_id": "HumanEval/104",
+        "err": "SyntaxError: closing parenthesis ']' does not match opening parenthesis '('"
+      },
+      {
+        "task_id": "HumanEval/120",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/132",
+        "err": "AssertionError"
+      },
+      {
+        "task_id": "HumanEval/148",
+        "err": "SyntaxError: invalid syntax"
+      }
+    ]
   }
 }

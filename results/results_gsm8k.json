@@ -47,5 +47,19 @@
     "accuracy": 97.5,
     "avg_decode_tps": 51.34,
     "seconds": 211.7
+  },
+  "14gb_leech": {
+    "correct": 28,
+    "total": 40,
+    "accuracy": 70.0,
+    "avg_decode_tps": 65.9,
+    "seconds": 178.9
+  },
+  "11gb_leech": {
+    "correct": 28,
+    "total": 40,
+    "accuracy": 70.0,
+    "avg_decode_tps": 65.92,
+    "seconds": 188.6
   }
 }

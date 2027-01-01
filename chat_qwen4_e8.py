@@ -10,8 +10,10 @@ Examples:
   python chat_qwen4_e8.py --quality-mode 19gb_leech  # 18.9 GB 24D Leech + 3-bit NG (PPL 9.73!)
   python chat_qwen4_e8.py --quality-mode 16gb_leech  # 16.4 GB 24D Leech + 2-bit NG (PPL 9.83, beats 3b 17gb!)
   python chat_qwen4_e8.py --quality-mode 16gb        # 16.4 GB BF16 E8S-LDLQ (fastest: 72-77 tok/s!)
+  python chat_qwen4_e8.py --quality-mode 14gb_leech  # 13.7 GB L24A-38 + 2-bit NG (100% ALL-40L VRAM on 12 GB GPU!)
   python chat_qwen4_e8.py --quality-mode 13gb_leech  # 13.5 GB 24D Leech + 1.125-bit NG (PPL 10.26, fits 16 GB RAM!)
   python chat_qwen4_e8.py --quality-mode 13gb        # 13.5 GB BF16 E8S-LDLQ (fastest compact: 71-74 tok/s!)
+  python chat_qwen4_e8.py --quality-mode 11gb_leech  # 10.8 GB L24A-38 + 1.125-bit NG (10.25x, 100% ALL-40L VRAM!)
   python chat_qwen4_e8.py --draft-steps 3            # MTP K=3 (fastest on code!)
 """
 import argparse
@@ -26,7 +28,7 @@ def main():
     repo_dir = Path(__file__).resolve().parent
     p = argparse.ArgumentParser()
     p.add_argument("--model-dir", type=str, default=str(repo_dir / "qwen4_35b_e8_3bit"))
-    p.add_argument("--quality-mode", choices=["3bit", "19gb_leech", "17gb", "16gb_leech", "16gb", "13gb_leech", "13gb", "hybrid", "2bit"], default="3bit")
+    p.add_argument("--quality-mode", choices=["3bit", "19gb_leech", "17gb", "16gb_leech", "16gb", "14gb_leech", "13gb_leech", "13gb", "11gb_leech", "hybrid", "2bit"], default="3bit")
     p.add_argument("--lru-experts", type=int, default=0, help="0 = auto-size safely for GPU VRAM")
     p.add_argument("--max-tokens", type=int, default=512)
     p.add_argument("--max-ctx", type=int, default=131072)

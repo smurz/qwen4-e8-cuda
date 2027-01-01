@@ -441,6 +441,7 @@ def main():
             ("3bit", [("3bit", "e8_3bit"), ("17gb", "e8_1bit")]),
             ("16gb", [("16gb", "e8_2bit"), ("13gb", "e8_1bit")]),
             ("16gb_leech", [("19gb_leech", "e8_3bit"), ("16gb_leech", "e8_2bit"), ("13gb_leech", "e8_1bit")]),
+            ("14gb_leech", [("14gb_leech", "e8_2bit"), ("11gb_leech", "e8_1bit")]),
         ]
         for base_mode, sub_modes in groups:
             active_subs = [(m, ngm) for m, ngm in sub_modes if m in modes]

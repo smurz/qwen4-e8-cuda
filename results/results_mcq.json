@@ -96,5 +96,33 @@
       "accuracy": 74.609375,
       "seconds": 153.9
     }
+  },
+  "14gb_leech": {
+    "arc_challenge": {
+      "correct": 224,
+      "total": 256,
+      "accuracy": 87.5,
+      "seconds": 126.4
+    },
+    "mmlu": {
+      "correct": 196,
+      "total": 256,
+      "accuracy": 76.5625,
+      "seconds": 180.6
+    }
+  },
+  "11gb_leech": {
+    "arc_challenge": {
+      "correct": 225,
+      "total": 256,
+      "accuracy": 87.890625,
+      "seconds": 111.8
+    },
+    "mmlu": {
+      "correct": 188,
+      "total": 256,
+      "accuracy": 73.4375,
+      "seconds": 150.4
+    }
   }
 }
