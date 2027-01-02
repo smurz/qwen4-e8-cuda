@@ -167,6 +167,43 @@ def build_l24a38_tables() -> dict[str, np.ndarray]:
     }
 
 
+def _batcher_sort_24_cuda() -> str:
+    """Generate Batcher odd-even mergesort network for 24 floats (pruned from 32)."""
+    pairs: list[tuple[int, int]] = []
+
+    def _merge(i: int, n: int, k: int):
+        if k * 2 < n:
+            _merge(i, n, k * 2)
+            _merge(i + k, n, k * 2)
+            for j in range(i + k, i + n - k, k * 2):
+                pairs.append((j, j + k))
+        else:
+            pairs.append((i, i + k))
+
+    def _sort(i: int, n: int):
+        if n > 1:
+            _sort(i, n // 2)
+            _sort(i + n // 2, n // 2)
+            _merge(i, n, 1)
+
+    _sort(0, 32)
+    return "\n        ".join(f"swap2_f(y[{a}], y[{b}]);" for a, b in pairs if b < 24)
+
+
+def _exact_score_22_cuda(tb: dict[str, np.ndarray]) -> str:
+    """Generate exact closed-form inner-product evaluation for all 22 odd-Leech multisets (m<=7)."""
+    lines = []
+    for i in range(int(tb["M"])):
+        k1, k2, k3, k4 = map(int, tb["k_arr"][i])
+        n9, n7, n5, n3 = k4, k3 - k4, k2 - k3, k1 - k2
+        expr = f"(base + 4.0f * (low[{n3 + n7}] + low[{n7}] + high[{n5 + n9}] + high[{n9}])) * c_ms_inv_norm[{i}]"
+        if i < int(tb["M_small"]):
+            lines.append(f"{{ float sc = {expr}; if (sc > best_s) {{ best_s = sc; key_s = ({i} << 12) | g; }} }}")
+        else:
+            lines.append(f"{{ float sc = {expr}; if (sc > best_l) {{ best_l = sc; key_l = ({i} << 12) | g; }} }}")
+    return "\n        ".join(lines)
+
+
 def _build_l24a38_codec_cuda_source() -> str:
     tb = build_l24a38_tables()
     M = tb["M"]
@@ -196,7 +233,10 @@ __constant__ int c_sorted_ms_id[{M}] = {{ {', '.join(str(int(x)) for x in tb['so
 __constant__ unsigned int c_binom_unrank[625] = {{ {arr_u32(tb['binom_unrank'])} }};
 __constant__ unsigned int c_binom_rank[625] = {{ {arr_u32(tb['binom_rank'])} }};
 """
-    return header + _L24A38_CODEC_BODY
+    body = _L24A38_CODEC_BODY.replace("/* EXACT_SORT_24 */", _batcher_sort_24_cuda()).replace(
+        "/* EXACT_SCORE_22 */", _exact_score_22_cuda(tb)
+    )
+    return header + body
 
 
 _L24A38_CODEC_BODY = r"""
@@ -509,6 +549,126 @@ extern "C" __global__ void l24a38_encode_dual_kernel(
     }
 }
 
+// Exact Golay-exhaustive odd-Leech direction search over ALL 4,096 G_24 codewords x 22 multisets (m<=7).
+// By the rearrangement inequality, for any sign-flipped vector y, every signed multiset in {-7,-3,+1,+5,+9}
+// attains its exact maximum inner product in sorted order of y — zero radial heuristic!
+__device__ __forceinline__ void swap2_f(float& a, float& b) {
+    float lo = fminf(a, b), hi = fmaxf(a, b);
+    a = lo; b = hi;
+}
+
+__device__ __forceinline__ void warp_reduce_max_fk(float& v, int& k) {
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+        float nv = __shfl_down_sync(0xFFFFFFFFu, v, off);
+        int nk = __shfl_down_sync(0xFFFFFFFFu, k, off);
+        if (nv > v) { v = nv; k = nk; }
+    }
+}
+
+extern "C" __global__ void l24a38_encode_dual_exact_kernel(
+    const float* __restrict__ in_x,
+    unsigned int* __restrict__ out_gs,
+    unsigned int* __restrict__ out_rs,
+    float* __restrict__ out_dots,
+    unsigned int* __restrict__ out_gl,
+    unsigned int* __restrict__ out_rl,
+    float* __restrict__ out_dotl,
+    int N
+) {
+    int v = blockIdx.x;
+    if (v >= N) return;
+
+    __shared__ unsigned short s_glo[64], s_ghi[64];
+    __shared__ float s_x[24], s_ws[8], s_wl[8];
+    __shared__ int s_ks[8], s_kl[8];
+
+    const int tid = threadIdx.x;
+    const int lane = tid & 31;
+    const int warp = tid >> 5;
+    if (tid < 64) { s_glo[tid] = c_glo[tid]; s_ghi[tid] = c_ghi[tid]; }
+    if (tid < 24) s_x[tid] = in_x[(size_t)v * 24u + tid];
+    __syncthreads();
+
+    float best_s = -1e30f, best_l = -1e30f;
+    int key_s = 0, key_l = 0;
+
+    #pragma unroll 1
+    for (int g = tid; g < 4096; g += 256) {
+        unsigned int cw = decode_golay_256b((unsigned int)g, s_glo, s_ghi);
+        float y[24], base = 0.0f;
+        #pragma unroll
+        for (int j = 0; j < 24; ++j) {
+            y[j] = ((cw >> j) & 1u) ? -s_x[j] : s_x[j];
+            base += y[j];
+        }
+        /* EXACT_SORT_24 */
+        float low[12], high[4];
+        low[0] = 0.0f; high[0] = 0.0f;
+        #pragma unroll
+        for (int j = 0; j < 11; ++j) low[j + 1] = low[j] - y[j];
+        #pragma unroll
+        for (int j = 0; j < 3; ++j) high[j + 1] = high[j] + y[23 - j];
+        /* EXACT_SCORE_22 */
+    }
+    if (best_s > best_l) { best_l = best_s; key_l = key_s; }
+
+    warp_reduce_max_fk(best_s, key_s);
+    warp_reduce_max_fk(best_l, key_l);
+    if (lane == 0) {
+        s_ws[warp] = best_s; s_ks[warp] = key_s;
+        s_wl[warp] = best_l; s_kl[warp] = key_l;
+    }
+    __syncthreads();
+
+    if (warp >= 2) return;
+    float wv = (lane < 8) ? (warp == 0 ? s_ws[lane] : s_wl[lane]) : -1e30f;
+    int wk = (lane < 8) ? (warp == 0 ? s_ks[lane] : s_kl[lane]) : 0;
+    warp_reduce_max_fk(wv, wk);
+    float win_dot = __shfl_sync(0xFFFFFFFFu, wv, 0);
+    int win_key = __shfl_sync(0xFFFFFFFFu, wk, 0);
+
+    unsigned int g_idx = (unsigned int)(win_key & 4095);
+    int ms = win_key >> 12;
+    unsigned int cw = decode_golay_256b(g_idx, s_glo, s_ghi);
+    float z = (lane < 24) ? (((cw >> lane) & 1u) ? -s_x[lane] : s_x[lane]) : 1e30f;
+    int order = 0;
+    #pragma unroll
+    for (int j = 0; j < 24; ++j) {
+        float other = __shfl_sync(0xFFFFFFFFu, z, j);
+        order += (other < z || (other == z && j < lane));
+    }
+
+    int k1 = (int)c_ms_k[ms * 4 + 0];
+    int k2 = (int)c_ms_k[ms * 4 + 1];
+    int k3 = (int)c_ms_k[ms * 4 + 2];
+    int k4 = (int)c_ms_k[ms * 4 + 3];
+    int level = (lane >= 24) ? 0 :
+                (order < k3 - k4) ? 3 :
+                (order < k3 - k4 + k1 - k2) ? 1 :
+                (order >= 24 - k4) ? 4 :
+                (order >= 24 - k4 - k2 + k3) ? 2 : 0;
+
+    int prev = lane;
+    unsigned int rank = 0u;
+    #pragma unroll
+    for (int j = 1; j <= 4; ++j) {
+        unsigned int mask = __ballot_sync(0xFFFFFFFFu, (lane < 24) && (level >= j));
+        int prior = __popc(mask & ((1u << lane) - 1u));
+        unsigned int sc_j = (j == 1) ? c_ms_d1[ms] : c_ms_dsub[ms * 3 + (j - 2)];
+        if (lane < 24 && level >= j) rank += sc_j * c_binom_rank[prev * 25 + prior + 1];
+        prev = prior;
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) rank += __shfl_down_sync(0xFFFFFFFFu, rank, off);
+
+    if (lane == 0) {
+        unsigned int R_loc = c_ms_off[ms] + rank;
+        if (warp == 0) { out_gs[v] = g_idx; out_rs[v] = R_loc; out_dots[v] = win_dot; }
+        else           { out_gl[v] = g_idx; out_rl[v] = R_loc; out_dotl[v] = win_dot; }
+    }
+}
+
 // Batched decoder supporting per-expert g_lut [Eb, 4] (pass vecs_per_exp = N for single g_lut [1, 4]!)
 extern "C" __global__ void l24a38_decode_batched_kernel(
     const unsigned int* __restrict__ in_lo,     // [N]
@@ -639,13 +799,14 @@ class L24A38GPUCodec:
         self.tables = build_l24a38_tables()
         self.mod = CudaModule(_build_l24a38_codec_cuda_source())
         self.fn_enc = self.mod.get_func("l24a38_encode_dual_kernel")
+        self.fn_enc_exact = self.mod.get_func("l24a38_encode_dual_exact_kernel")
         self.fn_dec = self.mod.get_func("l24a38_decode_batched_kernel")
         self.radii_6 = torch.tensor([8.0, 8.9, 9.5, 10.0, 10.45, 10.9], dtype=torch.float32, device=self.device)
         self.bin_off_i64 = torch.tensor(self.tables["bin_off"][:4].astype(np.int64), dtype=torch.int64, device=self.device)
 
     @torch.no_grad()
     def encode_dual(self, V_norm: torch.Tensor) -> tuple[torch.Tensor, ...]:
-        """Run dual (m<=6 & m<=7) Leech-24D encoder on V_norm [N, 24] float32."""
+        """Run fast 6-radius heuristic dual (m<=6 & m<=7) Leech-24D encoder on V_norm [N, 24] float32."""
         N = V_norm.shape[0]
         dev = self.device
         gs = torch.empty((N,), dtype=torch.int32, device=dev)
@@ -673,6 +834,33 @@ class L24A38GPUCodec:
         return gs, rs, dots, gl, rl, dotl
 
     @torch.no_grad()
+    def encode_dual_exact(self, V_norm: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        """Run EXACT Golay-exhaustive dual (m<=6 & m<=7) Leech-24D encoder on V_norm [N, 24] float32."""
+        N = V_norm.shape[0]
+        dev = self.device
+        gs = torch.empty((N,), dtype=torch.int32, device=dev)
+        rs = torch.empty((N,), dtype=torch.int32, device=dev)
+        dots = torch.empty((N,), dtype=torch.float32, device=dev)
+        gl = torch.empty((N,), dtype=torch.int32, device=dev)
+        rl = torch.empty((N,), dtype=torch.int32, device=dev)
+        dotl = torch.empty((N,), dtype=torch.float32, device=dev)
+        stream = torch.cuda.current_stream().cuda_stream
+        self.mod.launch(
+            self.fn_enc_exact, (N, 1, 1), (256, 1, 1), 0, stream,
+            (
+                ctypes.c_void_p(V_norm.data_ptr()),
+                ctypes.c_void_p(gs.data_ptr()),
+                ctypes.c_void_p(rs.data_ptr()),
+                ctypes.c_void_p(dots.data_ptr()),
+                ctypes.c_void_p(gl.data_ptr()),
+                ctypes.c_void_p(rl.data_ptr()),
+                ctypes.c_void_p(dotl.data_ptr()),
+                ctypes.c_int(N),
+            ),
+        )
+        return gs, rs, dots, gl, rl, dotl
+
+    @torch.no_grad()
     def decode_batched(
         self, lo_u32: torch.Tensor, hi6_u: torch.Tensor, g_lut_f32: torch.Tensor, vecs_per_exp: int
     ) -> torch.Tensor:
@@ -693,7 +881,7 @@ class L24A38GPUCodec:
         return v_dec
 
     @torch.no_grad()
-    def encode_matrix_3x8(self, W_rot: torch.Tensor, return_what: bool = False) -> dict[str, torch.Tensor]:
+    def encode_matrix_3x8(self, W_rot: torch.Tensor, return_what: bool = False, exact: bool = True) -> dict[str, torch.Tensor]:
         M, K = W_rot.shape
         M_pad = ((M + 2) // 3) * 3
         R3 = M_pad // 3
@@ -709,7 +897,7 @@ class L24A38GPUCodec:
         V_norm = (V / row_sc_f16.float()[:, None, None]).reshape(-1, 24).contiguous()
         N = V_norm.shape[0]
 
-        gs, rs, dots, gl, rl, dotl = self.encode_dual(V_norm)
+        gs, rs, dots, gl, rl, dotl = self.encode_dual_exact(V_norm) if exact else self.encode_dual(V_norm)
         bd = torch.stack([dots, dotl, dotl, dots], dim=1)
         r_b = torch.tensor([3.45, 4.20, 5.03, 5.75], dtype=torch.float32, device=dev)
         bd_sub = bd[:: max(1, N // 65536)]
@@ -742,9 +930,23 @@ class L24A38GPUCodec:
 if __name__ == "__main__":
     codec = L24A38GPUCodec.get()
     torch.manual_seed(42)
+    V_chk = torch.randn((4096, 24), device="cuda", dtype=torch.float32)
+    gs_h, rs_h, ds_h, gl_h, rl_h, dl_h = codec.encode_dual(V_chk)
+    gs_e, rs_e, ds_e, gl_e, rl_e, dl_e = codec.encode_dual_exact(V_chk)
+    assert float((ds_e - ds_h).min().item()) >= -1e-4 and float((dl_e - dl_h).min().item()) >= -1e-4
+    # Verify bit-exact roundtrip of exact encoder -> decoder!
+    g_one = torch.ones((1, 4), dtype=torch.float32, device="cuda")
+    R_l = rl_e.to(torch.int64) + codec.bin_off_i64[1]
+    lo_l = ((gl_e.to(torch.int64) & 0xFFF) | ((R_l & 0xFFFFF) << 12)).to(torch.uint32).view(torch.int32).contiguous()
+    hi_l = ((R_l >> 20) & 63).to(torch.int32).contiguous()
+    v_dec = codec.decode_batched(lo_l, hi_l, g_one, vecs_per_exp=V_chk.shape[0])
+    dot_err = float(((v_dec * V_chk).sum(-1) - dl_e).abs().max().item())
+    norm_err = float((v_dec.norm(dim=-1) - 1.0).abs().max().item())
+    assert dot_err < 1e-4 and norm_err < 1e-4, f"Exact roundtrip failed: dot_err={dot_err}, norm_err={norm_err}"
+    print(f"[OK] Exact Golay search verified: dot_err={dot_err:.2e}, norm_err={norm_err:.2e}, gain vs 6-rad={float((dl_e - dl_h).mean()):+.5f}")
     for name, M, K in [("gate_up", 1024, 2048), ("down", 2048, 512)]:
         W = torch.randn((M, K), device="cuda", dtype=torch.float32) * 0.03
-        q = codec.encode_matrix_3x8(W, return_what=True)
+        q = codec.encode_matrix_3x8(W, return_what=True, exact=True)
         rel = float(torch.linalg.norm(W - q["W_hat"]) / torch.linalg.norm(W))
         nb = sum(q[k].numel() * q[k].element_size() for k in ("codes_lo", "codes_hi6", "row_sc", "g_lut"))
-        print(f"[OK] {name} {M}x{K}: {nb/1e3:.1f} KB ({nb*8/(M*K):.4f} bpp) | g_lut={[round(x,3) for x in q['g_lut'].tolist()]} | rel_err={rel:.5f}")
+        print(f"[OK] {name} {M}x{K} (exact): {nb/1e3:.1f} KB ({nb*8/(M*K):.4f} bpp) | g_lut={[round(x,3) for x in q['g_lut'].tolist()]} | rel_err={rel:.5f}")

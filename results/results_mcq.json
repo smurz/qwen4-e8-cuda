@@ -99,30 +99,30 @@
   },
   "14gb_leech": {
     "arc_challenge": {
-      "correct": 224,
+      "correct": 240,
       "total": 256,
-      "accuracy": 87.5,
-      "seconds": 126.4
+      "accuracy": 93.75,
+      "seconds": 158.3
     },
     "mmlu": {
-      "correct": 196,
+      "correct": 201,
       "total": 256,
-      "accuracy": 76.5625,
-      "seconds": 180.6
+      "accuracy": 78.515625,
+      "seconds": 178.3
     }
   },
   "11gb_leech": {
     "arc_challenge": {
-      "correct": 225,
+      "correct": 235,
       "total": 256,
-      "accuracy": 87.890625,
-      "seconds": 111.8
+      "accuracy": 91.796875,
+      "seconds": 142.3
     },
     "mmlu": {
-      "correct": 188,
+      "correct": 195,
       "total": 256,
-      "accuracy": 73.4375,
-      "seconds": 150.4
+      "accuracy": 76.171875,
+      "seconds": 151.5
     }
   }
 }

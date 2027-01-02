@@ -254,12 +254,14 @@ def build_block8_L_batched(H_batch: torch.Tensor, counts: torch.Tensor, damp: fl
     diag_means = torch.diagonal(H, dim1=1, dim2=2).mean(dim=1)  # [E]
     counts_gpu = counts.to(device=device, dtype=torch.float64)
 
-    # Adaptive damping: sparse experts get slightly stronger shrinkage toward identity!
-    # e.g., count >= 512 -> damp; count = 64 -> damp * 4; count < min_count -> damp = 1.0
+    # Adaptive damping: sparse experts get stronger shrinkage toward identity!
+    # Unclamped upper bound scales with damp so high shrinkage (e.g. damp=0.75) is preserved.
+    max_damp = max(0.25, float(damp) * 4.0)
+    fallback_damp = max(1.0, float(damp) * 4.0)
     eff_damp = torch.where(
         counts_gpu >= min_count,
-        (damp * (512.0 / counts_gpu.clamp(min=min_count, max=512.0))).clamp(max=0.25),
-        torch.full_like(counts_gpu, 1.0),
+        (damp * (512.0 / counts_gpu.clamp(min=min_count, max=512.0))).clamp(max=max_damp),
+        torch.full_like(counts_gpu, fallback_damp),
     )
 
     valid = (diag_means > 1e-12) & (counts_gpu >= min_count)
