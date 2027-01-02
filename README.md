@@ -4,6 +4,9 @@
 
 `qwen4-leech24-cuda` *(formerly `qwen4-e8-cuda`)* is a custom **FWHT + 24D Leech ($\Lambda_{24}$) & 8D $E_8$ lattice quantization codec** and **zero-dependency NVRTC CUDA inference engine** built specifically for the hybrid `Qwen4-35B-A3B` architecture (30 GatedDeltaNet + 10 Full Attention + 256-expert MoE + 160M-row N-gram PLE + native 1-layer MTP speculative head).
 
+> **Want maximum speed for `11gb_leech` without Python or PyTorch?**
+> Use our dedicated zero-dependency C17/CUDA native runner **[`smurz/qwen4-leech24-c`](https://github.com/smurz/qwen4-leech24-c)** (Windows & Linux) — delivers **`84.99 tok/s`** (`n=128`) / **`78.06 tok/s`** (`n=1024`) with **`+25–44%` faster decode** (`59–68 → 78–85 tok/s`) and **`2.4–4.3×` faster cold start** (`20–36s → 8.39s`) on the exact same `11gb_leech` weights!
+
 ---
 
 ## What's New in v2.3 — Pareto Frontier `11gb_leech` & `14gb_leech` (7/7 Statistically Significant Wins, 0 Extra Bytes!)
@@ -24,7 +27,7 @@ A zero-overhead, **100% drop-in compatible** weight & compressor upgrade for `mo
 - **`14gb_leech` (`13.71 GB`, 100% ALL-40L VRAM) Automatically Upgraded Too:** On the 9-mode local RTX 4080 suite, **`14gb_leech`** jumps to **`93.8%` ARC-Challenge** (`240/256`, edging past `3bit`!), **`78.5%` MMLU**, **`95.0%` GSM8K** (`+25.0 pp`, tying `19gb_leech` & `16gb_leech`!), and **`10.73` WikiText-2 PPL** (`-0.33`), all 100% inside 12 GB VRAM with zero PCIe offload!
 - **Verified RTX 4080 Laptop 12 GB Speed (`100% ALL-40L VRAM`, MTP `K=2`, `0 PCIe`):**
   - Python NVRTC runtime: **`59 – 68 tok/s`** (`11gb_leech`: `68.4 tok/s` HumanEval, `58.8 tok/s` GSM8K; `14gb_leech`: `65.0 tok/s` HumanEval, `61.8 tok/s` GSM8K; `9.10 GB` alloc / `9.89 GB` reserved VRAM).
-  - Native C17/CUDA `qwen4-bench` (`11gb_leech`, 5 trials): **`8.39s` cold load**, **`84.99 tok/s`** (`n=128`) / **`78.06 tok/s`** (`n=1024`), **`2.977 tok/cycle`** MTP `K=2`, `10.242 GB` CUDA arena (`100%` deterministic).
+  - Native C17/CUDA runtime ([`smurz/qwen4-leech24-c`](https://github.com/smurz/qwen4-leech24-c), zero Python/PyTorch, 5 trials): **`8.39s` cold load** (`2.4–4.3×` faster), **`84.99 tok/s`** (`n=128`) / **`78.06 tok/s`** (`n=1024`, **`+25–44%` faster decode**), **`2.977 tok/cycle`** MTP `K=2`, `10.242 GB` CUDA arena (`100%` deterministic).
 
 ## Highlights from v2.0 – v2.2 — 24D Leech (`L24A-38` & `L24S`) & `PhaseAttn-Leech24`
 
