@@ -1,8 +1,8 @@
-# qwen4-e8-cuda
+# qwen4-leech24-cuda
 
 **Run `Qwen/Qwen4-35B-A3B` (`111 GB` BF16 → `10.8 – 23.0 GB`) at `51 – 75 tok/s` (`85 tok/s` native C17/CUDA) on a single 12 GB consumer GPU — including 100% ALL-40-LAYER VRAM modes (`11gb_leech` / `14gb_leech`, ZERO PCIe offload, `91.3%` full GSM8K & `87.8%` full HumanEval at `10.83 GB`, Windows & Linux, zero `nvcc` required).**
 
-`qwen4-e8-cuda` is a custom **FWHT + 8D $E_8$ & 24D Leech ($\Lambda_{24}$) lattice quantization codec** and **zero-dependency NVRTC CUDA inference engine** built specifically for the hybrid `Qwen4-35B-A3B` architecture (30 GatedDeltaNet + 10 Full Attention + 256-expert MoE + 160M-row N-gram PLE + native 1-layer MTP speculative head).
+`qwen4-leech24-cuda` *(formerly `qwen4-e8-cuda`)* is a custom **FWHT + 24D Leech ($\Lambda_{24}$) & 8D $E_8$ lattice quantization codec** and **zero-dependency NVRTC CUDA inference engine** built specifically for the hybrid `Qwen4-35B-A3B` architecture (30 GatedDeltaNet + 10 Full Attention + 256-expert MoE + 160M-row N-gram PLE + native 1-layer MTP speculative head).
 
 ---
 
@@ -154,8 +154,8 @@ Every weight tensor is rotated by an exact orthonormal **Fast Walsh-Hadamard Tra
 Requires Python 3.11+, NVIDIA GPU (Ada / Ampere / Hopper, CUDA 12), and PyTorch with CUDA 12 support (plus `transformers` with `qwen4_moe` support):
 
 ```bash
-git clone https://github.com/smurz/qwen4-e8-cuda.git
-cd qwen4-e8-cuda
+git clone https://github.com/smurz/qwen4-leech24-cuda.git
+cd qwen4-leech24-cuda
 python -m venv .venv
 # Windows: .venv\Scripts\activate  |  Linux: source .venv/bin/activate
 pip install -r requirements.txt
@@ -163,51 +163,50 @@ pip install -r requirements.txt
 
 ### 2. Download Pre-Compressed Weights from Hugging Face (Recommended)
 
-Ready-to-run weights for all nine profiles (+ native MTP block) are hosted at **[`mur3ai/Qwen4-35B-A3B-E8-CUDA`](https://huggingface.co/mur3ai/Qwen4-35B-A3B-E8-CUDA)** — download **only the tier you need**:
+- **Fastest 1-command download (`11.19 GB`, 100% ALL-40L VRAM on 12 GB GPU, zero `--include` flags!):** **[`mur3ai/Qwen4-35B-A3B-Leech24-11GB`](https://huggingface.co/mur3ai/Qwen4-35B-A3B-Leech24-11GB)**
+- **Full 9-tier multi-profile bundle (`10.8 – 23.3 GB`):** **[`mur3ai/Qwen4-35B-A3B-Leech24-CUDA`](https://huggingface.co/mur3ai/Qwen4-35B-A3B-Leech24-CUDA)**
 
 ```bash
-# 11.19 GB — v2.3 100% ALL-40L VRAM on 12 GB GPU (10.25x, 0 PCIe, GSM8K 91.3%, HumanEval 87.8%, 59-68 tok/s!)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
-  --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
-  "moe_leech24_1p5bit/*" "moe_tensors/mtp_*" "ngram_e8_1bit_*"
+# ★ RECOMMENDED (11.19 GB, 1-command download, no filters!) — v2.3 100% ALL-40L VRAM (10.25x, GSM8K 91.3%, HumanEval 87.8%!)
+hf download mur3ai/Qwen4-35B-A3B-Leech24-11GB --local-dir qwen4_35b_e8_3bit
 
 # 14.07 GB — v2.3 100% ALL-40L VRAM on 12 GB GPU + 2b NG (8.10x, 0 PCIe, ARC 93.8%, MMLU 78.5%, GSM8K 95.0%, PPL 10.73!)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_leech24_1p5bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_scales.bin"
 
 # 16.73 GB — Best 2-bit quality/size sweet spot: 24D Leech L24S + 2b NG (PPL 9.83, MMLU 78.9%, 52-54 tok/s)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_leech24_2bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_scales.bin"
 
 # 13.85 GB — Best ultra-compact 8.22x mode: 24D Leech L24S + 1.125b NG (PPL 10.26, GSM8K 97.5%, fits 16 GB RAM!)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_leech24_2bit/*" "moe_tensors/mtp_*" "ngram_e8_1bit_*"
 
 # 19.29 GB — Highest-quality 2-bit MoE: 24D Leech L24S + 3b NG (PPL 9.73, HumanEval 87.8%, 51-54 tok/s)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_leech24_2bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_c2.bin" "ngram_scales.bin"
 
 # 16.72 GB — Maximum decode speed: BF16 E8S-LDLQ + 2b NG (70-75 tok/s, PPL 10.12, GSM8K 95.0%)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_ldlq_2bit/*" "moe_tensors/mtp_*" "ngram_c1.bin" "ngram_scales.bin"
 
 # 13.84 GB — Fastest ultra-compact 8.23x mode: BF16 E8S-LDLQ + 1.125b NG (69-73 tok/s, fits 16 GB RAM!)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_ldlq_2bit/*" "moe_tensors/mtp_*" "ngram_e8_1bit_*"
 
 # 17.87 GB — Best zero-calibration quality: 3-bit E8 MoE + 1.125b NG (ARC 93.4%, GSM8K 97.5%, 51-59 tok/s)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_tensors/*" "ngram_e8_1bit_*"
 
 # 23.31 GB — Maximum near-lossless 3-bit precision (HumanEval 92.7%, MMLU 82.4%, GSM8K 97.5%)
-hf download mur3ai/Qwen4-35B-A3B-E8-CUDA --local-dir qwen4_35b_e8_3bit \
+hf download mur3ai/Qwen4-35B-A3B-Leech24-CUDA --local-dir qwen4_35b_e8_3bit \
   --include "*.json" "*.py" "tiktoken.model" "backbone.safetensors" "mtp_backbone.safetensors" \
   "moe_tensors/*" "ngram_c1.bin" "ngram_c2.bin" "ngram_scales.bin"
 ```
